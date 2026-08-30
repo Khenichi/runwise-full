@@ -1,0 +1,114 @@
+{
+  "model_type": "kmeans",
+  "selected_algorithm": "KMeans",
+  "k": 2,
+  "random_state": 42,
+  "n_init": 10,
+  "features": [
+    "distance_last_7d",
+    "duration_last_7d",
+    "avg_hr_last_7d",
+    "avg_pace_last_7d",
+    "average_hr",
+    "pct_peak",
+    "hr_zone_load",
+    "rest_hours"
+  ],
+  "interpretation_feature": "runs_last_7d",
+  "scaler": {
+    "mean": [
+      15.754302326153848,
+      154.99476923076924,
+      134.7231550671551,
+      9.050166046863422,
+      135.84923076923076,
+      0.1819354507915854,
+      149.9476923076923,
+      104.38022863247863
+    ],
+    "scale": [
+      14.739129922542215,
+      162.26744944291022,
+      15.235659728322126,
+      5.043557402813768,
+      19.602324219155733,
+      0.2654966327552044,
+      124.42359547151486,
+      207.37424856788192
+    ]
+  },
+  "centroids": [
+    [
+      -0.23199721934343917,
+      -0.33373394596309397,
+      0.3235169905168366,
+      -0.28851691047120875,
+      0.2555312687751116,
+      0.07552093322126567,
+      -0.29999938927231373,
+      0.06764610920662681
+    ],
+    [
+      0.9461136601349618,
+      1.3610087483807431,
+      -1.3193427269514808,
+      1.1766080255153997,
+      -1.0420884554734988,
+      -0.3079838057929728,
+      1.2234350093761548,
+      -0.27586928910827463
+    ]
+  ],
+  "evaluation": {
+    "silhouette_score": 0.37590025658096815,
+    "davies_bouldin_index": 1.289081276199626,
+    "calinski_harabasz_index": 116.10094010728587
+  },
+  "clusters": [
+    {
+      "cluster_label": 0,
+      "size": 261,
+      "baseline_frequency": 2,
+      "mean_runs_last_7d": 2.578544061302682,
+      "median_runs_last_7d": 2.0,
+      "profile": {
+        "distance_last_7d": 12.334865168582375,
+        "duration_last_7d": 100.84061302681991,
+        "avg_hr_last_7d": 139.65214985100044,
+        "avg_pace_last_7d": 7.595014447219399,
+        "average_hr": 140.8582375478927,
+        "pct_peak": 0.20198600426436203,
+        "hr_zone_load": 112.62068965517241,
+        "rest_hours": 118.40828969774374
+      },
+      "frequency_rules": {
+        "rendah": 1,
+        "sedang": 2,
+        "tinggi": 3
+      }
+    },
+    {
+      "cluster_label": 1,
+      "size": 64,
+      "baseline_frequency": 3,
+      "mean_runs_last_7d": 3.21875,
+      "median_runs_last_7d": 3.0,
+      "profile": {
+        "distance_last_7d": 29.699194484375,
+        "duration_last_7d": 375.8421875,
+        "avg_hr_last_7d": 114.62209821428571,
+        "avg_pace_last_7d": 14.984456164161706,
+        "average_hr": 115.421875,
+        "pct_peak": 0.10016678741041829,
+        "hr_zone_load": 302.171875,
+        "rest_hours": 47.1720421006944
+      },
+      "frequency_rules": {
+        "rendah": 2,
+        "sedang": 3,
+        "tinggi": 4
+      }
+    }
+  ],
+  "recommendation_rule_note": "Prototype operational mapping: cluster median runs_last_7d is used as baseline; rendah=baseline-1, sedang=baseline, tinggi=baseline+1 (bounded 1..7). Replace with the final coach/literature-validated mapping before making research claims."
+}
