@@ -1002,7 +1002,10 @@ export default function RecommendationPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 pb-12">
-      <PageHeader title="Rekomendasi Latihan" />
+      <PageHeader
+        title="Rekomendasi Latihan"
+        description="Analisis aktivitas lari dan dapatkan rekomendasi frekuensi serta jadwal latihan mingguan."
+      />
 
       {/* Intro */}
       <section className="relative overflow-hidden rounded-2xl bg-slate-900 p-6 text-white sm:p-8">
