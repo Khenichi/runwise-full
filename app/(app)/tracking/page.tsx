@@ -784,7 +784,10 @@ export default function TrackingPage() {
   if (loading && !rec) {
     return (
       <div className="mx-auto max-w-6xl space-y-5">
-        <PageHeader title="Tracking Latihan" />
+        <PageHeader
+          title="Tracking Latihan"
+          description="Pantau riwayat aktivitas, perkembangan latihan, dan rekomendasi yang telah dibuat."
+        />
 
         <div className="flex min-h-72 items-center justify-center rounded-2xl border bg-white">
           <div className="flex items-center gap-3 text-sm text-slate-500">
