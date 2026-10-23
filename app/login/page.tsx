@@ -1,60 +1,259 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Footprints } from "lucide-react";
+import {
+  ArrowRight,
+  Eye,
+  EyeOff,
+  Footprints,
+  Loader2,
+  LockKeyhole,
+  Mail,
+  ShieldCheck,
+  AlertCircle,
+} from "lucide-react";
+
 import { supabase } from "@/lib/supabase";
 
 export default function LoginPage() {
   const router = useRouter();
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+
   const [loading, setLoading] = useState(false);
+  const [checking, setChecking] = useState(true);
   const [message, setMessage] = useState("");
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session) router.replace("/dashboard");
-    });
+    let active = true;
+
+    async function checkSession() {
+      try {
+        const { data } = await supabase.auth.getSession();
+
+        if (!active) return;
+
+        if (data.session) {
+          router.replace("/dashboard");
+          return;
+        }
+      } catch (error) {
+        console.error(error);
+      } finally {
+        if (active) setChecking(false);
+      }
+    }
+
+    void checkSession();
+
+    return () => {
+      active = false;
+    };
   }, [router]);
 
-  async function handleLogin(e: FormEvent) {
-    e.preventDefault();
+  async function handleLogin(event: FormEvent) {
+    event.preventDefault();
+
+    if (loading) return;
+
     setLoading(true);
     setMessage("");
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) {
-      setMessage(error.message);
+
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+
+      if (error) {
+        throw error;
+      }
+
+      router.replace("/dashboard");
+      router.refresh();
+    } catch (error) {
+      console.error(error);
+
+      setMessage("Email atau password tidak sesuai. Silakan periksa kembali.");
       setLoading(false);
-      return;
     }
-    router.replace("/dashboard");
-    router.refresh();
+  }
+
+  if (checking) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-50">
+        <Loader2 size={28} className="animate-spin text-emerald-600" />
+      </main>
+    );
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
-      <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-8 shadow-sm">
-        <div className="mb-7 flex items-center gap-3">
-          <span className="rounded-xl bg-emerald-600 p-2 text-white"><Footprints size={22} /></span>
-          <div><p className="font-bold">RunWise</p><p className="text-xs text-slate-400">Training Insight</p></div>
+    <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-slate-50 px-4 py-10 sm:px-6">
+      {/* Background decoration */}
+      <div className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-emerald-100/50 blur-3xl" />
+      <div className="pointer-events-none absolute -bottom-28 -left-24 h-80 w-80 rounded-full bg-emerald-100/40 blur-3xl" />
+
+      <div className="relative w-full max-w-md">
+        {/* Branding */}
+        <div className="mb-7 flex flex-col items-center text-center">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-lg shadow-emerald-600/15">
+            <Footprints size={27} />
+          </div>
+
+          <h1 className="mt-4 text-2xl font-bold tracking-tight text-slate-900">
+            RunWise
+          </h1>
+
+          <p className="mt-1 text-xs font-medium tracking-wide text-slate-500">
+            YOUR SMART RUNNING COMPANION
+          </p>
         </div>
-        <h1 className="text-2xl font-bold">Selamat Datang</h1>
-        <p className="mt-2 text-sm text-slate-500">Masuk untuk melihat aktivitas dan rekomendasi latihanmu.</p>
-        <form onSubmit={handleLogin} className="mt-7 space-y-4">
-          <Field label="Email"><input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="input" placeholder="nama@email.com" /></Field>
-          <Field label="Password"><input required type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="input" placeholder="••••••••" /></Field>
-          {message && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-600">{message}</p>}
-          <button disabled={loading} className="w-full rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">{loading ? "Masuk..." : "Masuk"}</button>
-        </form>
-        <p className="mt-6 text-center text-sm text-slate-500">Belum punya akun? <Link href="/register" className="font-semibold text-emerald-600">Daftar</Link></p>
+
+        {/* Login card */}
+        <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+          <div className="mb-7">
+            <h2 className="text-2xl font-bold text-slate-900">
+              Selamat Datang!
+            </h2>
+
+            <p className="mt-2 text-sm leading-relaxed text-slate-500">
+              Masuk untuk melihat progres dan rekomendasi latihan larimu.
+            </p>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-5">
+            {/* Email */}
+            <div>
+              <label
+                htmlFor="login-email"
+                className="mb-2 block text-sm font-semibold text-slate-700"
+              >
+                Email
+              </label>
+
+              <div className="relative">
+                <Mail
+                  size={18}
+                  className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+
+                <input
+                  id="login-email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  placeholder="nama@email.com"
+                  className="h-12 w-full rounded-xl border border-slate-200 bg-white pl-11 pr-4 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/10"
+                />
+              </div>
+            </div>
+
+            {/* Password */}
+            <div>
+              <div className="mb-2 flex items-center justify-between gap-3">
+                <label
+                  htmlFor="login-password"
+                  className="text-sm font-semibold text-slate-700"
+                >
+                  Password
+                </label>
+
+                <Link
+                  href="/forgot-password"
+                  className="text-xs font-semibold text-emerald-600 transition hover:text-emerald-700 hover:underline"
+                >
+                  Lupa password?
+                </Link>
+              </div>
+
+              <div className="relative">
+                <LockKeyhole
+                  size={18}
+                  className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+
+                <input
+                  id="login-password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="current-password"
+                  required
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder="Masukkan password"
+                  className="h-12 w-full rounded-xl border border-slate-200 bg-white pl-11 pr-12 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/10"
+                />
+
+                <button
+                  type="button"
+                  aria-label={
+                    showPassword ? "Sembunyikan password" : "Lihat password"
+                  }
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword((value) => !value)}
+                  className="absolute right-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                >
+                  {showPassword ? <EyeOff size={19} /> : <Eye size={19} />}
+                </button>
+              </div>
+            </div>
+
+            {/* Error */}
+            {message && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-red-100 bg-red-50 p-3.5 text-sm text-red-700"
+              >
+                <AlertCircle size={17} className="mt-0.5 shrink-0" />
+                <span>{message}</span>
+              </div>
+            )}
+
+            {/* Submit */}
+            <button
+              type="submit"
+              disabled={loading}
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {loading ? (
+                <>
+                  <Loader2 size={18} className="animate-spin" />
+                  Sedang masuk...
+                </>
+              ) : (
+                <>
+                  Masuk ke RunWise
+                  <ArrowRight size={18} />
+                </>
+              )}
+            </button>
+          </form>
+
+          <div className="mt-7 border-t border-slate-100 pt-6 text-center">
+            <p className="text-sm text-slate-500">
+              Belum punya akun?{" "}
+              <Link
+                href="/register"
+                className="font-semibold text-emerald-600 hover:text-emerald-700 hover:underline"
+              >
+                Daftar sekarang
+              </Link>
+            </p>
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="mt-6 flex items-center justify-center gap-2 text-xs text-slate-400">
+          <ShieldCheck size={15} />
+          Akun dilindungi oleh Supabase Authentication
+        </div>
       </div>
-      <style jsx global>{`.input{width:100%;border:1px solid #e2e8f0;border-radius:.75rem;padding:.75rem 1rem;font-size:.875rem;outline:none}.input:focus{border-color:#10b981}`}</style>
     </main>
   );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return <label className="block"><span className="mb-2 block text-sm font-medium text-slate-700">{label}</span>{children}</label>;
 }
