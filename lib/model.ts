@@ -1,24 +1,17 @@
 import modelData from "@/ml/artifacts/model.json";
+import type { ModelFeatures } from "@/lib/features";
 
 export type Intensity = "rendah" | "sedang" | "tinggi";
-
-export type ModelFeatures = {
-  distance_last_7d: number;
-  duration_last_7d: number;
-  avg_hr_last_7d: number;
-  avg_pace_last_7d: number;
-  average_hr: number;
-  pct_peak: number;
-  hr_zone_load: number;
-  rest_hours: number;
-};
 
 type ModelFile = {
   model_type: "kmeans";
   selected_algorithm: string;
   k: number;
-  features: (keyof ModelFeatures)[];
-  scaler: { mean: number[]; scale: number[] };
+  features: string[];
+  scaler: {
+    mean: number[];
+    scale: number[];
+  };
   centroids: number[][];
   clusters: Array<{
     cluster_label: number;
@@ -35,25 +28,106 @@ type ModelFile = {
 
 const model = modelData as ModelFile;
 
-function squaredDistance(a: number[], b: number[]) {
-  return a.reduce((sum, v, i) => sum + Math.pow(v - b[i], 2), 0);
+function squaredDistance(a: number[], b: number[]): number {
+  return a.reduce(
+    (sum, value, index) => sum + Math.pow(value - b[index], 2),
+    0,
+  );
+}
+
+function validateModel(features: ModelFeatures): number[] {
+  const input: Record<string, number> = {
+    ...features,
+  };
+
+  if (!Array.isArray(model.features) || model.features.length === 0) {
+    throw new Error("Model ML tidak memiliki daftar fitur.");
+  }
+
+  const missingFeatures = model.features.filter(
+    (name) => !Number.isFinite(input[name]),
+  );
+
+  if (missingFeatures.length > 0) {
+    throw new Error(
+      "Model ML belum sinkron dengan feature engineering. " +
+        "Fitur yang tidak tersedia: " +
+        missingFeatures.join(", "),
+    );
+  }
+
+  const featureCount = model.features.length;
+
+  if (
+    model.scaler.mean.length !== featureCount ||
+    model.scaler.scale.length !== featureCount ||
+    model.centroids.length !== model.k ||
+    model.centroids.some((centroid) => centroid.length !== featureCount)
+  ) {
+    throw new Error("Dimensi model, scaler, dan centroid tidak sesuai.");
+  }
+
+  if (
+    model.scaler.mean.some((value) => !Number.isFinite(value)) ||
+    model.scaler.scale.some((value) => !Number.isFinite(value) || value <= 0) ||
+    model.centroids.some((centroid) =>
+      centroid.some((value) => !Number.isFinite(value)),
+    )
+  ) {
+    throw new Error(
+      "Model ML memiliki nilai scaler atau centroid tidak valid.",
+    );
+  }
+
+  return model.features.map((name) => input[name]);
 }
 
 export function predictCluster(features: ModelFeatures) {
-  const raw = model.features.map((name) => Number(features[name]));
-  const standardized = raw.map((v, i) => (v - model.scaler.mean[i]) / model.scaler.scale[i]);
-  const distances = model.centroids.map((centroid) => squaredDistance(standardized, centroid));
-  let best = 0;
-  for (let i = 1; i < distances.length; i++) {
-    if (distances[i] < distances[best]) best = i;
-  }
-  return { clusterLabel: best, standardized, distances };
+  const raw = validateModel(features);
+
+  const standardized = raw.map(
+    (value, index) =>
+      (value - model.scaler.mean[index]) / model.scaler.scale[index],
+  );
+
+  const distances = model.centroids.map((centroid) =>
+    squaredDistance(standardized, centroid),
+  );
+
+  const best = distances.indexOf(Math.min(...distances));
+
+  // Gunakan label cluster dari artifact jika tersedia,
+  // bukan selalu mengasumsikan label = index centroid.
+  const clusterLabel = model.clusters[best]?.cluster_label ?? best;
+
+  return {
+    clusterLabel,
+    standardized,
+    distances,
+  };
 }
 
-export function getFrequencyRecommendation(clusterLabel: number, intensity: Intensity) {
-  const cluster = model.clusters.find((c) => c.cluster_label === clusterLabel);
-  if (!cluster) throw new Error("Cluster configuration not found.");
-  return cluster.frequency_rules[intensity];
+export function getFrequencyRecommendation(
+  clusterLabel: number,
+  intensity: Intensity,
+): number {
+  const cluster = model.clusters.find(
+    (item) => item.cluster_label === clusterLabel,
+  );
+
+  if (!cluster) {
+    throw new Error(`Konfigurasi cluster ${clusterLabel} tidak ditemukan.`);
+  }
+
+  const frequency = cluster.frequency_rules[intensity];
+
+  if (!Number.isFinite(frequency) || frequency < 0) {
+    throw new Error(
+      `Rekomendasi frekuensi tidak valid untuk cluster ${clusterLabel}.`,
+    );
+  }
+
+  return frequency;
 }
 
 export function getModelSummary() {
