@@ -1006,6 +1006,7 @@ export default function RecommendationPage() {
         title="Rekomendasi Latihan"
         description="Analisis aktivitas lari dan dapatkan rekomendasi frekuensi serta jadwal latihan mingguan."
       />
+      
 
       {/* Intro */}
       <section className="relative overflow-hidden rounded-2xl bg-slate-900 p-6 text-white sm:p-8">
