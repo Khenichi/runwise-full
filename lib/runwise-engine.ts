@@ -1,49 +1,47 @@
-
 /**
- * RunWise - K-Means K=2
- * 8 Features + Manual RPE
+ * RunWise — K-Means K=2, 8 features, manual RPE.
  *
- * Preprocessing mengikuti model Colab:
+ * Preprocessing:
  * - Volume latihan: riwayat 7 hari sebelumnya
  * - Pace dan HR: sesi saat ini
- * - RPE: input manual 1-10
+ * - HRmax: 220 - umur
+ * - RPE: input manual 1–10
  * - rest_hours: log1p sebelum StandardScaler
+ *
+ * Artifact harus berasal dari training Colab
+ * dengan urutan dan preprocessing fitur yang sama.
  */
 
-import model from './runwise-model.json';
+import model from "./runwise-model.json";
 
-// ============================================================
+// =========================================================
 // 1. FEATURE DEFINITIONS
-// ============================================================
+// =========================================================
 
 export const FEATURE_NAMES = [
-  'runs_last_7d',
-  'distance_last_7d',
-  'duration_last_7d',
-  'pace_min_per_km',
-  'avg_pct_hrmax',
-  'max_pct_hrmax',
-  'rpe',
-  'rest_hours',
+  "runs_last_7d",
+  "distance_last_7d",
+  "duration_last_7d",
+  "pace_min_per_km",
+  "avg_pct_hrmax",
+  "max_pct_hrmax",
+  "rpe",
+  "rest_hours",
 ] as const;
 
-export type FeatureName = typeof FEATURE_NAMES[number];
+export type FeatureName = (typeof FEATURE_NAMES)[number];
 
 export type Features = Record<FeatureName, number>;
 
-export type Goal =
-  | 'AEROBIC'
-  | 'TEMPO'
-  | 'INTERVAL'
-  | 'RECOVERY';
+export type Goal = "AEROBIC" | "TEMPO" | "INTERVAL" | "RECOVERY";
 
 export type SessionType =
-  | 'EASY'
-  | 'LONG_EASY'
-  | 'TEMPO'
-  | 'INTERVAL'
-  | 'RECOVERY'
-  | 'REST';
+  | "EASY"
+  | "LONG_EASY"
+  | "TEMPO"
+  | "INTERVAL"
+  | "RECOVERY"
+  | "REST";
 
 export type PlanDay = {
   dayIndex: number;
@@ -63,9 +61,9 @@ export type ActivityRow = {
   age_years: number;
 };
 
-// ============================================================
+// =========================================================
 // 2. MODEL ARTIFACT
-// ============================================================
+// =========================================================
 
 type ModelJSON = {
   version: string;
@@ -83,299 +81,315 @@ type ModelJSON = {
 
 const artifact = model as ModelJSON;
 
-export function assertModelReady() {
-  const featureCount = FEATURE_NAMES.length;
+const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+
+// =========================================================
+// 3. MODEL VALIDATION
+// =========================================================
+
+export function assertModelReady(): void {
+  const n = FEATURE_NAMES.length;
 
   const valid =
+    typeof artifact.version === "string" &&
+    artifact.version.length > 0 &&
+    typeof artifact.algorithm === "string" &&
+    artifact.algorithm.toLowerCase().includes("kmeans") &&
     artifact.n_clusters === 2 &&
-    artifact.feature_order?.length === featureCount &&
-    FEATURE_NAMES.every(
-      (feature, index) =>
-        artifact.feature_order[index] === feature
-    ) &&
-    artifact.scaler_mean?.length === featureCount &&
-    artifact.scaler_scale?.length === featureCount &&
-    artifact.cluster_centers_scaled?.length === 2 &&
+    Array.isArray(artifact.feature_order) &&
+    artifact.feature_order.length === n &&
+    FEATURE_NAMES.every((name, i) => artifact.feature_order[i] === name) &&
+    Array.isArray(artifact.scaler_mean) &&
+    artifact.scaler_mean.length === n &&
+    Array.isArray(artifact.scaler_scale) &&
+    artifact.scaler_scale.length === n &&
+    Array.isArray(artifact.cluster_centers_scaled) &&
+    artifact.cluster_centers_scaled.length === artifact.n_clusters &&
     artifact.cluster_centers_scaled.every(
-      (center) => center.length === featureCount
+      (center) => Array.isArray(center) && center.length === n,
     ) &&
-    [
-      ...artifact.scaler_mean,
-      ...artifact.scaler_scale,
-      ...artifact.cluster_centers_scaled.flat(),
-    ].every(Number.isFinite) &&
-    artifact.scaler_scale.every(
-      (value) => value > 0
+    artifact.scaler_mean.every(Number.isFinite) &&
+    artifact.scaler_scale.every((x) => Number.isFinite(x) && x > 0) &&
+    artifact.cluster_centers_scaled.every((center) =>
+      center.every(Number.isFinite),
     ) &&
-    artifact.rest_hours_transform === 'log1p' &&
+    artifact.rest_hours_transform === "log1p" &&
     artifact.history_window_days === 7 &&
     artifact.history_excludes_current_session === true;
 
   if (!valid) {
     throw new Error(
-      'Model K-Means tidak sesuai dengan 8 fitur RunWise. ' +
-      'Periksa runwise-model.json hasil Colab.'
+      "Artifact ML tidak sesuai dengan K-Means K=2 " +
+        "dan 8 fitur RunWise. " +
+        "Periksa lib/runwise-model.json dan hasil ekspor Colab.",
     );
   }
 }
 
-// ============================================================
-// 3. HELPER
-// ============================================================
+// =========================================================
+// 4. HELPERS
+// =========================================================
 
-const hoursBetween = (
-  later: string,
-  earlier: string
-) => {
-  return (
-    Date.parse(later) - Date.parse(earlier)
-  ) / 3_600_000;
-};
+function parseTime(value: string, label: string): number {
+  const time = Date.parse(value);
 
-function getEndTime(activity: ActivityRow) {
-  return new Date(
-    Date.parse(activity.start_time) +
-    activity.duration_min * 60_000
-  ).toISOString();
+  if (!Number.isFinite(time)) {
+    throw new Error(`${label} tidak valid.`);
+  }
+
+  return time;
 }
 
-// ============================================================
-// 4. FEATURE ENGINEERING
-// ============================================================
+function validPositive(value: number): boolean {
+  return Number.isFinite(value) && value > 0;
+}
+
+function validateCurrent(current: ActivityRow): number {
+  const currentTime = parseTime(current.start_time, "Waktu sesi");
+
+  if (
+    !validPositive(current.distance_km) ||
+    !validPositive(current.duration_min)
+  ) {
+    throw new Error("Jarak dan durasi sesi harus lebih besar dari nol.");
+  }
+
+  if (
+    !Number.isInteger(current.age_years) ||
+    current.age_years < 18 ||
+    current.age_years > 90
+  ) {
+    throw new Error("Usia pengguna harus antara 18–90 tahun.");
+  }
+
+  if (
+    !validPositive(current.average_hr) ||
+    !validPositive(current.peak_hr) ||
+    current.peak_hr < current.average_hr
+  ) {
+    throw new Error("Average HR dan maximum HR sesi tidak valid.");
+  }
+
+  if (!Number.isInteger(current.rpe) || current.rpe < 1 || current.rpe > 10) {
+    throw new Error("RPE harus berupa bilangan bulat antara 1–10.");
+  }
+
+  return currentTime;
+}
+
+// =========================================================
+// 5. FEATURE ENGINEERING
+// =========================================================
+
+/**
+ * Menghasilkan 8 RAW features.
+ *
+ * Transformasi log1p(rest_hours) dilakukan
+ * hanya pada predictCluster(), sebelum scaling.
+ */
 
 export function buildFeatures(
   history: ActivityRow[],
   current: ActivityRow,
-  previous: ActivityRow | null
+  previous: ActivityRow | null,
 ): Features {
+  const currentTime = validateCurrent(current);
 
-  if (!previous) {
-    throw new Error(
-      'Minimal diperlukan satu sesi sebelumnya ' +
-      'untuk menghitung rest_hours.'
-    );
-  }
+  const cutoff = currentTime - 7 * DAY_MS;
 
-  const currentTime = Date.parse(current.start_time);
-
-  if (!Number.isFinite(currentTime)) {
-    throw new Error('Tanggal aktivitas tidak valid.');
-  }
-
-  if (
-    !Number.isFinite(current.age_years) ||
-    current.age_years <= 0 ||
-    current.age_years >= 100
-  ) {
-    throw new Error('Usia tidak valid.');
-  }
-
-  if (
-    !Number.isFinite(current.duration_min) ||
-    current.duration_min <= 0 ||
-    !Number.isFinite(current.distance_km) ||
-    current.distance_km <= 0
-  ) {
-    throw new Error('Jarak atau durasi tidak valid.');
-  }
-
-  if (
-    !Number.isFinite(current.average_hr) ||
-    !Number.isFinite(current.peak_hr) ||
-    current.average_hr <= 0 ||
-    current.peak_hr < current.average_hr
-  ) {
-    throw new Error('Data heart rate tidak valid.');
-  }
-
-  if (
-    !Number.isInteger(current.rpe) ||
-    current.rpe < 1 ||
-    current.rpe > 10
-  ) {
-    throw new Error('RPE harus antara 1 sampai 10.');
-  }
-
-  // ----------------------------------------------------------
+  // -------------------------------------------------------
   // A. RIWAYAT 7 HARI
-  // ----------------------------------------------------------
-
-  const cutoff =
-    currentTime - 7 * 24 * 60 * 60 * 1000;
+  // -------------------------------------------------------
 
   const prior = history.filter((activity) => {
     const time = Date.parse(activity.start_time);
 
-    return (
-      Number.isFinite(time) &&
-      time >= cutoff &&
-      time < currentTime
-    );
+    return Number.isFinite(time) && time >= cutoff && time < currentTime;
   });
 
-  const runsLast7d = prior.length;
+  for (const activity of prior) {
+    if (
+      !validPositive(activity.distance_km) ||
+      !validPositive(activity.duration_min)
+    ) {
+      throw new Error("Riwayat sesi memiliki jarak atau durasi tidak valid.");
+    }
+  }
 
-  const distanceLast7d = prior.reduce(
-    (sum, activity) =>
-      sum + activity.distance_km,
-    0
-  );
+  // -------------------------------------------------------
+  // B. CARI SESI SEBELUMNYA
+  // -------------------------------------------------------
 
-  const durationLast7d = prior.reduce(
-    (sum, activity) =>
-      sum + activity.duration_min,
-    0
-  );
+  const earlier = [
+    ...history.filter((activity) => {
+      const time = Date.parse(activity.start_time);
 
-  // ----------------------------------------------------------
-  // B. PACE SESI SAAT INI
-  // ----------------------------------------------------------
+      return Number.isFinite(time) && time < currentTime;
+    }),
 
-  const paceMinPerKm =
-    current.duration_min / current.distance_km;
+    ...(previous ? [previous] : []),
+  ].filter((activity) => {
+    const time = Date.parse(activity.start_time);
 
-  // ----------------------------------------------------------
-  // C. HEART RATE SESI SAAT INI
-  // ----------------------------------------------------------
+    return Number.isFinite(time) && time < currentTime;
+  });
+
+  earlier.sort((a, b) => Date.parse(b.start_time) - Date.parse(a.start_time));
+
+  const latestPrevious = earlier[0];
+
+  if (!latestPrevious) {
+    throw new Error(
+      "Minimal diperlukan satu sesi sebelumnya " +
+        "untuk menghitung rest_hours. " +
+        "Tambahkan riwayat latihan terlebih dahulu.",
+    );
+  }
+
+  if (!validPositive(latestPrevious.duration_min)) {
+    throw new Error("Durasi sesi sebelumnya tidak valid.");
+  }
+
+  // -------------------------------------------------------
+  // C. REST HOURS
+  // -------------------------------------------------------
+
+  const previousEnd =
+    parseTime(latestPrevious.start_time, "Waktu sesi sebelumnya") +
+    latestPrevious.duration_min * 60_000;
+
+  const restHours = (currentTime - previousEnd) / HOUR_MS;
+
+  if (!Number.isFinite(restHours) || restHours < 0) {
+    throw new Error(
+      "Sesi saling tumpang tindih atau " + "waktu istirahat tidak valid.",
+    );
+  }
+
+  // -------------------------------------------------------
+  // D. HR MAX
+  // -------------------------------------------------------
 
   const hrMax = 220 - current.age_years;
 
-  if (hrMax <= 0) {
-    throw new Error('HRmax tidak valid.');
-  }
-
-  const avgPctHrmax =
-    (current.average_hr / hrMax) * 100;
-
-  const maxPctHrmax =
-    (current.peak_hr / hrMax) * 100;
-
-  // ----------------------------------------------------------
-  // D. REST HOURS
-  // ----------------------------------------------------------
-
-  const previousEnd = getEndTime(previous);
-
-  const restHours = hoursBetween(
-    current.start_time,
-    previousEnd
-  );
-
-  if (
-    !Number.isFinite(restHours) ||
-    restHours < 0
-  ) {
-    throw new Error(
-      'Jeda antar sesi tidak valid. ' +
-      'Periksa urutan waktu aktivitas.'
-    );
-  }
-
-  // ----------------------------------------------------------
-  // E. RETURN 8 FEATURES
-  // ----------------------------------------------------------
+  // -------------------------------------------------------
+  // E. FINAL 8 FEATURES
+  // -------------------------------------------------------
 
   const features: Features = {
-    runs_last_7d: runsLast7d,
-    distance_last_7d: distanceLast7d,
-    duration_last_7d: durationLast7d,
-    pace_min_per_km: paceMinPerKm,
-    avg_pct_hrmax: avgPctHrmax,
-    max_pct_hrmax: maxPctHrmax,
+    // Riwayat 7 hari
+    runs_last_7d: prior.length,
+
+    distance_last_7d: prior.reduce(
+      (sum, activity) => sum + activity.distance_km,
+      0,
+    ),
+
+    duration_last_7d: prior.reduce(
+      (sum, activity) => sum + activity.duration_min,
+      0,
+    ),
+
+    // Sesi saat ini
+    pace_min_per_km: current.duration_min / current.distance_km,
+
+    avg_pct_hrmax: (current.average_hr / hrMax) * 100,
+
+    max_pct_hrmax: (current.peak_hr / hrMax) * 100,
+
     rpe: current.rpe,
+
+    // Recovery
     rest_hours: restHours,
   };
 
-  for (const feature of FEATURE_NAMES) {
-    if (!Number.isFinite(features[feature])) {
-      throw new Error(
-        `Fitur tidak valid: ${feature}`
-      );
+  for (const name of FEATURE_NAMES) {
+    if (!Number.isFinite(features[name])) {
+      throw new Error(`Nilai fitur ${name} tidak valid.`);
     }
   }
 
   return features;
 }
 
-// ============================================================
-// 5. PREDICT CLUSTER
-// ============================================================
+// =========================================================
+// 6. PREDICT CLUSTER
+// =========================================================
 
-export function predictCluster(features: Features) {
-
+export function predictCluster(features: Features): {
+  clusterLabel: 0 | 1;
+  distances: number[];
+  modelVersion: string;
+} {
   assertModelReady();
 
-  const scaled = FEATURE_NAMES.map(
-    (feature, index) => {
+  // -------------------------------------------------------
+  // A. TRANSFORM & STANDARDIZE
+  // -------------------------------------------------------
 
-      let value = features[feature];
+  const scaled = FEATURE_NAMES.map((name, index) => {
+    let value = features[name];
 
-      // Sama seperti notebook Colab:
-      // log1p(rest_hours) sebelum StandardScaler.
-
-      if (feature === 'rest_hours') {
-        if (value < 0) {
-          throw new Error(
-            'rest_hours tidak boleh negatif.'
-          );
-        }
-
-        value = Math.log1p(value);
-      }
-
-      if (!Number.isFinite(value)) {
-        throw new Error(
-          `Fitur tidak valid: ${feature}`
-        );
-      }
-
-      return (
-        value - artifact.scaler_mean[index]
-      ) / artifact.scaler_scale[index];
+    if (!Number.isFinite(value)) {
+      throw new Error(`Fitur ${name} tidak valid.`);
     }
+
+    // Transformasi rest_hours sesuai Colab
+    if (name === "rest_hours") {
+      if (value < 0) {
+        throw new Error("rest_hours tidak boleh negatif.");
+      }
+
+      value = Math.log1p(value);
+    }
+
+    return (value - artifact.scaler_mean[index]) / artifact.scaler_scale[index];
+  });
+
+  // -------------------------------------------------------
+  // B. EUCLIDEAN DISTANCE
+  // -------------------------------------------------------
+
+  const distances = artifact.cluster_centers_scaled.map((center) =>
+    Math.sqrt(
+      center.reduce(
+        (sum, centroidValue, index) =>
+          sum + (scaled[index] - centroidValue) ** 2,
+        0,
+      ),
+    ),
   );
 
-  const distances =
-    artifact.cluster_centers_scaled.map(
-      (center) =>
-        Math.sqrt(
-          center.reduce(
-            (sum, centroidValue, index) =>
-              sum +
-              (scaled[index] - centroidValue) ** 2,
-            0
-          )
-        )
-    );
+  if (distances.some((distance) => !Number.isFinite(distance))) {
+    throw new Error("Jarak ke centroid tidak valid.");
+  }
 
-  const clusterLabel =
-    distances[0] <= distances[1] ? 0 : 1;
+  // -------------------------------------------------------
+  // C. NEAREST CENTROID
+  // -------------------------------------------------------
+
+  const clusterLabel: 0 | 1 = distances[0] <= distances[1] ? 0 : 1;
 
   return {
-    clusterLabel: clusterLabel as 0 | 1,
+    clusterLabel,
     distances,
     modelVersion: artifact.version,
   };
 }
 
-// ============================================================
-// 6. RECOMMENDATION RULES
-// ============================================================
+// =========================================================
+// 7. RECOMMENDATION RULES
+// =========================================================
 
 /**
- * Interpretasi berdasarkan centroid model terbaru:
+ * Aturan rekomendasi operasional.
  *
- * Cluster 0: volume latihan relatif rendah
- * Cluster 1: volume latihan relatif tinggi
- *
- * Nilai di bawah merupakan batas prototipe,
- * bukan rekomendasi medis individual.
+ * BUKAN hasil yang dipelajari langsung oleh K-Means.
+ * Perlu divalidasi bersama coach.
  */
 
-const TARGET_MAX: Record<
-  Goal,
-  Record<0 | 1, number>
-> = {
+const TARGET_MAX: Record<Goal, Record<0 | 1, number>> = {
   AEROBIC: {
     0: 3,
     1: 5,
@@ -406,240 +420,190 @@ const PRESET: Record<number, number[]> = {
   5: [0, 1, 3, 4, 6],
 };
 
-// ============================================================
-// 7. GENERATE TRAINING PLAN
-// ============================================================
-
-export function makePlan(input: {
+type PlanInput = {
   cluster: 0 | 1;
   goal: Goal;
   recentWeeklyFrequency: number;
   recoveryReady: boolean;
   hasWarningSymptoms: boolean;
   availableDays: number[];
-}): {
+};
+
+type PlanResult = {
   frequency: number;
   days: PlanDay[];
   reason: string;
   requiresReview: boolean;
-} {
+};
 
-  const restDays = (): PlanDay[] =>
-    Array.from(
-      { length: 7 },
-      (_, dayIndex) => ({
-        dayIndex,
-        type: 'REST' as SessionType,
-        minutes: null,
-      })
-    );
+// =========================================================
+// 8. GENERATE TRAINING PLAN
+// =========================================================
 
-  // ----------------------------------------------------------
+function restWeek(): PlanDay[] {
+  return Array.from({ length: 7 }, (_, dayIndex) => ({
+    dayIndex,
+    type: "REST" as const,
+    minutes: null,
+  }));
+}
+
+function combinations(items: number[], count: number): number[][] {
+  if (count === 0) {
+    return [[]];
+  }
+
+  if (items.length < count) {
+    return [];
+  }
+
+  return [
+    ...combinations(items.slice(1), count - 1).map((combination) => [
+      items[0],
+      ...combination,
+    ]),
+
+    ...combinations(items.slice(1), count),
+  ];
+}
+
+export function makePlan(input: PlanInput): PlanResult {
+  // -------------------------------------------------------
   // A. SAFETY CHECK
-  // ----------------------------------------------------------
+  // -------------------------------------------------------
 
   if (input.hasWarningSymptoms) {
     return {
       frequency: 0,
-      days: restDays(),
+      days: restWeek(),
       reason:
-        'Ada gejala atau nyeri yang perlu ditinjau. ' +
-        'Jadwal otomatis tidak diterbitkan.',
+        "Ada keluhan fisik yang perlu ditinjau. " +
+        "Jadwal otomatis tidak diterbitkan.",
       requiresReview: true,
     };
   }
 
-  // ----------------------------------------------------------
+  // -------------------------------------------------------
   // B. FREQUENCY LIMIT
-  // ----------------------------------------------------------
+  // -------------------------------------------------------
 
-  const candidate =
-    TARGET_MAX[input.goal][input.cluster];
-
-  const baseline = Math.max(
-    0,
-    Math.floor(input.recentWeeklyFrequency)
-  );
-
-  const validDays = [
-    ...new Set(input.availableDays),
-  ]
-    .filter(
-      (day) =>
-        Number.isInteger(day) &&
-        day >= 0 &&
-        day <= 6
-    )
+  const validDays = [...new Set(input.availableDays)]
+    .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6)
     .sort((a, b) => a - b);
 
-  const cap = input.recoveryReady
-    ? candidate
-    : Math.min(candidate, 2);
+  const candidate = TARGET_MAX[input.goal][input.cluster];
 
-  // Tidak otomatis meningkatkan frekuensi
-  // melebihi riwayat latihan terakhir.
+  const baseline = Number.isFinite(input.recentWeeklyFrequency)
+    ? Math.max(0, Math.floor(input.recentWeeklyFrequency))
+    : 0;
 
-  const frequency = Math.min(
-    cap,
-    baseline,
-    validDays.length
-  );
+  const cap = input.recoveryReady ? candidate : Math.min(candidate, 2);
 
-  if (frequency === 0) {
+  const frequency = Math.min(cap, baseline, validDays.length);
+
+  if (frequency < 1) {
     return {
       frequency: 0,
-      days: restDays(),
+      days: restWeek(),
       reason:
-        'Belum ada cukup riwayat atau hari tersedia. ' +
-        'Diperlukan asesmen awal.',
+        "Riwayat latihan atau hari tersedia " +
+        "belum mencukupi untuk menyusun jadwal.",
       requiresReview: true,
     };
   }
 
-  // ----------------------------------------------------------
+  // -------------------------------------------------------
   // C. PILIH HARI LATIHAN
-  // ----------------------------------------------------------
+  // -------------------------------------------------------
 
-  const combinations = (
-    items: number[],
-    count: number
-  ): number[][] => {
+  const preferred = PRESET[frequency] ?? [];
 
-    if (count === 0) return [[]];
+  const choices = combinations(validDays, frequency);
 
-    if (items.length === 0) return [];
-
-    return [
-      ...combinations(
-        items.slice(1),
-        count - 1
-      ).map(
-        (combination) => [
-          items[0],
-          ...combination,
-        ]
-      ),
-
-      ...combinations(
-        items.slice(1),
-        count
-      ),
-    ];
-  };
-
-  const preferred = PRESET[frequency] || [];
-
-  const choices = combinations(
-    validDays,
-    frequency
-  );
-
-  const score = (days: number[]) => {
-
-    const gaps = days
-      .slice(1)
-      .map(
-        (day, index) =>
-          day - days[index]
-      );
-
-    const minGap = gaps.length
-      ? Math.min(...gaps)
-      : 7;
-
-    return (
-      minGap * 100 -
-      days.reduce(
-        (sum, day, index) =>
-          sum +
-          Math.abs(
-            day - (preferred[index] ?? day)
-          ),
-        0
-      )
+  const score = (days: number[]): number => {
+    // Hitung jarak antarhari termasuk
+    // jarak Minggu ke Senin (siklus mingguan).
+    const gaps = days.map((day, index) =>
+      index === days.length - 1 ? days[0] + 7 - day : days[index + 1] - day,
     );
+
+    const minGap = Math.min(...gaps);
+
+    const preferencePenalty = days.reduce(
+      (sum, day, index) => sum + Math.abs(day - (preferred[index] ?? day)),
+      0,
+    );
+
+    return minGap * 100 - preferencePenalty;
   };
 
-  const chosen =
-    choices.sort(
-      (a, b) => score(b) - score(a)
-    )[0] || [];
+  const chosen = choices.sort((a, b) => score(b) - score(a))[0] ?? [];
 
-  // ----------------------------------------------------------
+  // -------------------------------------------------------
   // D. SESI INTENSITAS TINGGI
-  // ----------------------------------------------------------
+  // -------------------------------------------------------
 
   const hardAllowed =
     input.recoveryReady &&
     baseline >= 3 &&
     frequency >= 3 &&
-    (
-      input.goal === 'TEMPO' ||
-      input.goal === 'INTERVAL'
-    );
+    (input.goal === "TEMPO" || input.goal === "INTERVAL");
 
-  const hardIndex = hardAllowed
-    ? Math.floor(chosen.length / 2)
-    : -1;
+  const hardIndex = hardAllowed ? Math.floor(chosen.length / 2) : -1;
 
-  // ----------------------------------------------------------
+  // -------------------------------------------------------
   // E. GENERATE JADWAL 7 HARI
-  // ----------------------------------------------------------
+  // -------------------------------------------------------
 
-  const days: PlanDay[] = Array.from(
-    { length: 7 },
-    (_, dayIndex) => {
+  const days: PlanDay[] = Array.from({ length: 7 }, (_, dayIndex): PlanDay => {
+    const index = chosen.indexOf(dayIndex);
 
-      const index = chosen.indexOf(dayIndex);
-
-      if (index < 0) {
-        return {
-          dayIndex,
-          type: 'REST',
-          minutes: null,
-        };
-      }
-
-      if (index === hardIndex) {
-        return {
-          dayIndex,
-          type: input.goal as
-            | 'TEMPO'
-            | 'INTERVAL',
-          minutes: 25,
-        };
-      }
-
-      if (
-        input.goal === 'RECOVERY' ||
-        !input.recoveryReady
-      ) {
-        return {
-          dayIndex,
-          type: 'RECOVERY',
-          minutes: 20,
-        };
-      }
-
-      if (
-        input.goal === 'AEROBIC' &&
-        index === chosen.length - 1 &&
-        frequency >= 3
-      ) {
-        return {
-          dayIndex,
-          type: 'LONG_EASY',
-          minutes: 40,
-        };
-      }
-
+    if (index < 0) {
       return {
         dayIndex,
-        type: 'EASY',
-        minutes: 30,
+        type: "REST",
+        minutes: null,
       };
     }
-  );
+
+    if (index === hardIndex) {
+      return {
+        dayIndex,
+        type: input.goal === "TEMPO" ? "TEMPO" : "INTERVAL",
+        minutes: 25,
+      };
+    }
+
+    if (input.goal === "RECOVERY" || !input.recoveryReady) {
+      return {
+        dayIndex,
+        type: "RECOVERY",
+        minutes: 20,
+      };
+    }
+
+    if (
+      input.goal === "AEROBIC" &&
+      index === chosen.length - 1 &&
+      frequency >= 3
+    ) {
+      return {
+        dayIndex,
+        type: "LONG_EASY",
+        minutes: 40,
+      };
+    }
+
+    return {
+      dayIndex,
+      type: "EASY",
+      minutes: 30,
+    };
+  });
+
+  // -------------------------------------------------------
+  // F. RESULT
+  // -------------------------------------------------------
 
   return {
     frequency,
@@ -647,8 +611,10 @@ export function makePlan(input: {
     requiresReview: false,
 
     reason:
-      `fokus ${input.goal}, ` +
-      `riwayat ${baseline} sesi/minggu. ` +
-      `Batas frekuensi ${candidate} sesi. `,
+      `Fokus ${input.goal}; ` +
+      `riwayat ${baseline} sesi/minggu; ` +
+      `batas prototipe ${candidate} sesi/minggu; ` +
+      `direkomendasikan ${frequency} sesi ` +
+      `sesuai kondisi dan ketersediaan.`,
   };
 }
