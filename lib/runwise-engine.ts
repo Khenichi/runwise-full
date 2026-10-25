@@ -95,7 +95,7 @@ export function assertModelReady(): void {
     typeof artifact.version === "string" &&
     artifact.version.length > 0 &&
     typeof artifact.algorithm === "string" &&
-    artifact.algorithm.toLowerCase().includes("kmeans") &&
+    artifact.algorithm.toLowerCase().replace(/[\s_-]/g, "") === "kmeans" &&
     artifact.n_clusters === 2 &&
     Array.isArray(artifact.feature_order) &&
     artifact.feature_order.length === n &&
