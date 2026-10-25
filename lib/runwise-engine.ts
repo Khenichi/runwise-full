@@ -47,6 +47,18 @@ export type PlanDay = {
   dayIndex: number;
   type: SessionType;
   minutes: number | null;
+
+  targetDistanceKm?: {
+    min: number;
+    max: number;
+  };
+
+  targetPace?: {
+    min: number;
+    max: number;
+  };
+
+  description?: string;
 };
 
 export type ActivityRow = {
@@ -428,6 +440,8 @@ type PlanInput = {
   recoveryReady: boolean;
   hasWarningSymptoms: boolean;
   availableDays: number[];
+
+  referencePaceMinPerKm?: number;
 };
 
 type PlanResult = {
@@ -466,6 +480,85 @@ function combinations(items: number[], count: number): number[][] {
 
     ...combinations(items.slice(1), count),
   ];
+}
+
+const SESSION_GUIDE: Record<
+  Exclude<SessionType, "REST">,
+  {
+    paceFactorMin: number;
+    paceFactorMax: number;
+    description: string;
+  }
+> = {
+  EASY: {
+    paceFactorMin: 1.05,
+    paceFactorMax: 1.15,
+    description:
+      "Lari santai dengan ritme nyaman. Kamu masih bisa berbicara saat berlari.",
+  },
+  LONG_EASY: {
+    paceFactorMin: 1.1,
+    paceFactorMax: 1.2,
+    description:
+      "Lari santai dengan durasi lebih panjang. Fokus pada daya tahan, bukan kecepatan.",
+  },
+  TEMPO: {
+    paceFactorMin: 0.95,
+    paceFactorMax: 1.05,
+    description:
+      "Latihan dengan intensitas sedang hingga berat yang tetap terkendali. Sertakan pemanasan dan pendinginan.",
+  },
+  INTERVAL: {
+    paceFactorMin: 1,
+    paceFactorMax: 1,
+    description:
+      "Latihan bergantian antara lari lebih cepat dan pemulihan. Target jarak total tidak ditentukan dari satu pace.",
+  },
+  RECOVERY: {
+    paceFactorMin: 1.15,
+    paceFactorMax: 1.3,
+    description:
+      "Lari sangat ringan untuk pemulihan. Boleh diselingi jalan kaki.",
+  },
+};
+
+function enrichPlanDay(day: PlanDay, referencePace?: number): PlanDay {
+  if (day.type === "REST" || day.minutes === null) {
+    return {
+      ...day,
+      description: "Hari istirahat untuk membantu pemulihan tubuh.",
+    };
+  }
+
+  const guide = SESSION_GUIDE[day.type];
+
+  if (
+    referencePace === undefined ||
+    !Number.isFinite(referencePace) ||
+    referencePace <= 0 ||
+    day.type === "INTERVAL"
+  ) {
+    return {
+      ...day,
+      description: guide.description,
+    };
+  }
+
+  const paceMin = referencePace * guide.paceFactorMin;
+  const paceMax = referencePace * guide.paceFactorMax;
+
+  return {
+    ...day,
+    targetPace: {
+      min: paceMin,
+      max: paceMax,
+    },
+    targetDistanceKm: {
+      min: Math.round((day.minutes / paceMax) * 10) / 10,
+      max: Math.round((day.minutes / paceMin) * 10) / 10,
+    },
+    description: guide.description,
+  };
 }
 
 export function makePlan(input: PlanInput): PlanResult {
@@ -606,9 +699,13 @@ export function makePlan(input: PlanInput): PlanResult {
   // F. RESULT
   // -------------------------------------------------------
 
+  const detailedDays = days.map((day) =>
+    enrichPlanDay(day, input.referencePaceMinPerKm),
+  );
+
   return {
     frequency,
-    days,
+    days: detailedDays,
     requiresReview: false,
 
     reason:

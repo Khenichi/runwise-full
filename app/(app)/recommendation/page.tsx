@@ -898,6 +898,7 @@ export default function RecommendationPage() {
         recoveryReady,
         hasWarningSymptoms: warning,
         availableDays: available,
+        referencePaceMinPerKm: features.pace_min_per_km,
       });
 
       if (plan.requiresReview || plan.frequency < 1) {
