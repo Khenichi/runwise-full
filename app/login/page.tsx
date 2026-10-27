@@ -77,9 +77,28 @@ export default function LoginPage() {
       router.replace("/dashboard");
       router.refresh();
     } catch (error) {
-      console.error(error);
+      console.error("RUNWISE LOGIN ERROR:", error);
 
-      setMessage("Email atau password tidak sesuai. Silakan periksa kembali.");
+      const authError = error as {
+        message?: string;
+        code?: string;
+        status?: number;
+      };
+
+      if (authError.code === "email_not_confirmed") {
+        setMessage(
+          "Email belum diverifikasi. Silakan buka email dan klik tautan verifikasi sebelum login.",
+        );
+      } else if (authError.code === "invalid_credentials") {
+        setMessage(
+          "Email atau password tidak sesuai. Pastikan akun sudah terdaftar dan gunakan password yang benar.",
+        );
+      } else if (authError.message) {
+        setMessage(`Gagal login: ${authError.message}`);
+      } else {
+        setMessage("Terjadi kesalahan saat login. Silakan coba kembali.");
+      }
+    } finally {
       setLoading(false);
     }
   }

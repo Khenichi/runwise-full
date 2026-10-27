@@ -646,8 +646,6 @@ export default function RecommendationPage() {
   const [rows, setRows] = useState<FormRow[]>([newRow()]);
 
   const [goal, setGoal] = useState<Goal>("AEROBIC");
-  const [recoveryReady, setRecoveryReady] = useState(true);
-  const [warning, setWarning] = useState(false);
 
   const [available, setAvailable] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
 
@@ -895,8 +893,8 @@ export default function RecommendationPage() {
         cluster: prediction.clusterLabel,
         goal,
         recentWeeklyFrequency: features.runs_last_7d + 1,
-        recoveryReady,
-        hasWarningSymptoms: warning,
+        recoveryReady: true,
+        hasWarningSymptoms: false,
         availableDays: available,
         referencePaceMinPerKm: features.pace_min_per_km,
       });
@@ -1007,7 +1005,6 @@ export default function RecommendationPage() {
         title="Rekomendasi Latihan"
         description="Analisis aktivitas lari dan dapatkan rekomendasi frekuensi serta jadwal latihan mingguan."
       />
-      
 
       {/* Intro */}
       <section className="relative overflow-hidden rounded-2xl bg-slate-900 p-6 text-white sm:p-8">
@@ -1200,8 +1197,9 @@ export default function RecommendationPage() {
               <Info size={16} className="mt-0.5 shrink-0 text-slate-400" />
 
               <p className="text-xs leading-relaxed text-slate-500">
-                Fokus latihan membantu menentukan jenis sesi. Frekuensi tetap
-                disesuaikan dengan hasil analisis dan kondisi pemulihan.
+                Fokus latihan membantu menentukan jenis sesi. Frekuensi latihan
+                disesuaikan dengan hasil analisis pola aktivitas dan
+                ketersediaan hari.
               </p>
             </div>
           </SectionCard>
@@ -1211,88 +1209,77 @@ export default function RecommendationPage() {
           ======================================= */}
           <SectionCard
             number="03"
-            title="Penyesuaian Jadwal"
-            description="Sesuaikan kondisi tubuh dan hari yang tersedia untuk latihan."
+            title="Pilih Hari Latihan"
+            description="Tentukan hari yang tersedia untuk menjalankan latihan mingguan."
             icon={CalendarDays}
           >
-            <div className="space-y-5">
-              {/* Recovery status */}
-              <div className="grid gap-3 md:grid-cols-2">
-                <StatusToggle
-                  checked={recoveryReady}
-                  onChange={setRecoveryReady}
-                  title="Pemulihan Memadai"
-                  description="Tubuh terasa cukup pulih untuk berlatih."
-                  icon={HeartPulse}
-                />
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-800">
+                    Hari yang Tersedia
+                  </h3>
 
-                <StatusToggle
-                  checked={warning}
-                  onChange={setWarning}
-                  title="Ada Keluhan Fisik"
-                  description="Nyeri, cedera, atau gejala yang mengkhawatirkan."
-                  icon={AlertCircle}
-                  danger
-                />
-              </div>
-
-              {/* Available days */}
-              <div className="border-t border-slate-100 pt-5">
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-800">
-                      Hari yang Tersedia
-                    </h3>
-
-                    <p className="mt-1 text-xs text-slate-500">
-                      Pilih hari ketika kamu bisa berlari.
-                    </p>
-                  </div>
-
-                  <span className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">
-                    {available.length} hari dipilih
-                  </span>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Pilih hari ketika kamu memiliki waktu untuk berlari.
+                  </p>
                 </div>
 
-                <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
-                  {dayNames.map((day, index) => {
-                    const selected = available.includes(index);
+                <span className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">
+                  {available.length} hari dipilih
+                </span>
+              </div>
 
-                    return (
-                      <button
-                        key={day}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => toggleDay(index)}
-                        className={`flex min-h-20 flex-col items-center justify-center gap-2 rounded-xl border px-2 py-3 transition ${
+              <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
+                {dayNames.map((day, index) => {
+                  const selected = available.includes(index);
+
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => toggleDay(index)}
+                      className={`flex min-h-20 flex-col items-center justify-center gap-2 rounded-xl border px-2 py-3 transition ${
+                        selected
+                          ? "border-emerald-500 bg-emerald-50 text-emerald-800"
+                          : "border-slate-200 bg-slate-50 text-slate-400 hover:border-slate-300"
+                      }`}
+                    >
+                      <span className="text-xs font-semibold">
+                        {shortDayNames[index]}
+                      </span>
+
+                      <span
+                        className={`flex h-6 w-6 items-center justify-center rounded-full ${
                           selected
-                            ? "border-emerald-500 bg-emerald-50 text-emerald-800"
-                            : "border-slate-200 bg-slate-50 text-slate-400 hover:border-slate-300"
+                            ? "bg-emerald-600 text-white"
+                            : "border border-slate-200 bg-white"
                         }`}
                       >
-                        <span className="text-xs font-semibold">
-                          {shortDayNames[index]}
-                        </span>
+                        {selected && <Check size={14} />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
 
-                        <span
-                          className={`flex h-6 w-6 items-center justify-center rounded-full ${
-                            selected
-                              ? "bg-emerald-600 text-white"
-                              : "border border-slate-200 bg-white"
-                          }`}
-                        >
-                          {selected && <Check size={14} />}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+              <div className="flex items-start gap-2 rounded-xl bg-slate-50 p-3.5">
+                <Info size={16} className="mt-0.5 shrink-0 text-slate-400" />
 
-                <p className="mt-3 text-xs text-slate-400">
-                  Hari tersedia tidak selalu menjadi hari latihan. Sistem tetap
-                  mempertimbangkan waktu istirahat.
+                <p className="text-xs leading-relaxed text-slate-500">
+                  Hari yang dipilih merupakan hari yang memungkinkan untuk
+                  latihan, bukan berarti semuanya akan digunakan. Sistem akan
+                  menentukan frekuensi dan membagi hari latihan serta istirahat
+                  berdasarkan hasil analisis aktivitas.
                 </p>
               </div>
+
+              {available.length === 0 && (
+                <p className="text-xs font-medium text-red-600">
+                  Pilih minimal satu hari untuk membuat rekomendasi.
+                </p>
+              )}
             </div>
           </SectionCard>
 
