@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { useRouter } from "next/navigation";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowRight,
   Eye,
@@ -19,10 +18,22 @@ import {
 
 import { supabase } from "@/lib/supabase";
 
-export default function LoginPage() {
-  const router = useRouter();
+function LoginLoading() {
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-slate-50">
+      <Loader2 size={28} className="animate-spin text-emerald-600" />
+    </main>
+  );
+}
 
+// =====================================================
+// LOGIN CONTENT
+// =====================================================
+
+function LoginContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
+
   const verified = searchParams.get("verified") === "1";
 
   const [email, setEmail] = useState("");
@@ -33,23 +44,34 @@ export default function LoginPage() {
   const [checking, setChecking] = useState(true);
   const [message, setMessage] = useState("");
 
+  // =====================================================
+  // CHECK EXISTING SESSION
+  // =====================================================
+
   useEffect(() => {
     let active = true;
 
     async function checkSession() {
       try {
-        const { data } = await supabase.auth.getSession();
+        const { data, error } = await supabase.auth.getSession();
 
         if (!active) return;
+
+        if (error) {
+          console.error("Session check error:", error);
+          return;
+        }
 
         if (data.session) {
           router.replace("/dashboard");
           return;
         }
       } catch (error) {
-        console.error(error);
+        console.error("Session check error:", error);
       } finally {
-        if (active) setChecking(false);
+        if (active) {
+          setChecking(false);
+        }
       }
     }
 
@@ -59,6 +81,10 @@ export default function LoginPage() {
       active = false;
     };
   }, [router]);
+
+  // =====================================================
+  // HANDLE LOGIN
+  // =====================================================
 
   async function handleLogin(event: FormEvent) {
     event.preventDefault();
@@ -107,13 +133,17 @@ export default function LoginPage() {
     }
   }
 
+  // =====================================================
+  // LOADING STATE
+  // =====================================================
+
   if (checking) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-50">
-        <Loader2 size={28} className="animate-spin text-emerald-600" />
-      </main>
-    );
+    return <LoginLoading />;
   }
+
+  // =====================================================
+  // RENDER
+  // =====================================================
 
   return (
     <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-slate-50 px-4 py-10 sm:px-6">
@@ -149,8 +179,12 @@ export default function LoginPage() {
             </p>
           </div>
 
+          {/* Email verification success */}
           {verified && (
-            <div className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
+            <div
+              role="status"
+              className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800"
+            >
               Email berhasil diverifikasi. Silakan login menggunakan email dan
               password yang telah didaftarkan.
             </div>
@@ -265,6 +299,7 @@ export default function LoginPage() {
             </button>
           </form>
 
+          {/* Register link */}
           <div className="mt-7 border-t border-slate-100 pt-6 text-center">
             <p className="text-sm text-slate-500">
               Belum punya akun?{" "}
@@ -285,5 +320,17 @@ export default function LoginPage() {
         </div>
       </div>
     </main>
+  );
+}
+
+// =====================================================
+// PAGE WRAPPER - NEXT.JS 15 SUSPENSE FIX
+// =====================================================
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<LoginLoading />}>
+      <LoginContent />
+    </Suspense>
   );
 }
