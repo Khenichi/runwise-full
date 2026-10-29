@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import {
   ArrowRight,
   Eye,
@@ -20,6 +21,9 @@ import { supabase } from "@/lib/supabase";
 
 export default function LoginPage() {
   const router = useRouter();
+
+  const searchParams = useSearchParams();
+  const verified = searchParams.get("verified") === "1";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -144,6 +148,13 @@ export default function LoginPage() {
               Masuk untuk melihat progres dan rekomendasi latihan larimu.
             </p>
           </div>
+
+          {verified && (
+            <div className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
+              Email berhasil diverifikasi. Silakan login menggunakan email dan
+              password yang telah didaftarkan.
+            </div>
+          )}
 
           <form onSubmit={handleLogin} className="space-y-5">
             {/* Email */}

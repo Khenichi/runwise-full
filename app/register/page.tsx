@@ -230,7 +230,7 @@ export default function RegisterPage() {
         email,
         password: form.password,
         options: {
-          emailRedirectTo: `${window.location.origin}/login`,
+          emailRedirectTo: `${window.location.origin}/auth/confirmed`,
           data: {
             name,
             birth_date: form.birthDate,
