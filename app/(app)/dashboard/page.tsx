@@ -603,7 +603,6 @@ function ProfileCard({
 
 // =====================================================
 // RECOMMENDATION CARD
-// Tidak menampilkan cluster atau informasi model.
 // =====================================================
 
 function RecommendationCard({
@@ -668,24 +667,65 @@ export default function Dashboard() {
 
   const [now] = useState(() => new Date());
 
-  // Filter grafik independen
   const [distancePeriod, setDistancePeriod] = useState<ChartPeriod>("monthly");
 
   const [frequencyPeriod, setFrequencyPeriod] = useState<ChartPeriod>("weekly");
 
   // ===================================================
-  // FETCH DATA
+  // FETCH DATA WITH JWT RETRY
   // ===================================================
 
   useEffect(() => {
     let active = true;
+
+    // Retry hanya untuk JWT issued at future.
+    // Maksimal 2 retry: 1500ms dan 2500ms.
+    async function retryJwtFuture<T>(
+      request: () => Promise<T>,
+      getError: (result: T) => string | null | undefined,
+    ): Promise<T> {
+      const delays = [1500, 2500];
+
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const result = await request();
+          const message = getError(result) ?? "";
+
+          if (
+            !active ||
+            !/jwt issued at future/i.test(message) ||
+            attempt >= delays.length
+          ) {
+            return result;
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+
+          if (
+            !active ||
+            !/jwt issued at future/i.test(message) ||
+            attempt >= delays.length
+          ) {
+            throw err;
+          }
+        }
+
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, delays[attempt]);
+        });
+      }
+    }
 
     async function load() {
       setLoading(true);
       setError("");
 
       try {
-        const { data: auth, error: authError } = await supabase.auth.getUser();
+        // Ambil user dengan retry JWT
+        const { data: auth, error: authError } = await retryJwtFuture(
+          () => supabase.auth.getUser(),
+          (result) => result.error?.message,
+        );
 
         if (!active) return;
 
@@ -699,48 +739,59 @@ export default function Dashboard() {
           return;
         }
 
-        const [profileRes, activityRes, recommendationRes] = await Promise.all([
-          supabase
-            .from("users")
-            .select("user_id,name,birth_date,gender,height_cm,weight_kg")
-            .eq("user_id", user.id)
-            .maybeSingle(),
+        // Ambil data Dashboard dengan retry JWT
+        const [profileRes, activityRes, recommendationRes] =
+          await retryJwtFuture(
+            () =>
+              Promise.all([
+                supabase
+                  .from("users")
+                  .select("user_id,name,birth_date,gender,height_cm,weight_kg")
+                  .eq("user_id", user.id)
+                  .maybeSingle(),
 
-          supabase
-            .from("running_activity")
-            .select(
-              "activity_id,start_time,duration_min,distance_km,pace_min_per_km,average_hr,rpe",
-            )
-            .eq("user_id", user.id)
-            .order("start_time", {
-              ascending: false,
-            }),
+                supabase
+                  .from("running_activity")
+                  .select(
+                    "activity_id,start_time,duration_min,distance_km,pace_min_per_km,average_hr,rpe",
+                  )
+                  .eq("user_id", user.id)
+                  .order("start_time", {
+                    ascending: false,
+                  }),
 
-          supabase
-            .from("recommendation")
-            .select(
-              "selected_intensity,recommended_frequency_per_week,created_at,training_goal",
-            )
-            .eq("user_id", user.id)
-            .order("created_at", {
-              ascending: false,
-            })
-            .limit(1)
-            .maybeSingle(),
-        ]);
+                supabase
+                  .from("recommendation")
+                  .select(
+                    "selected_intensity,recommended_frequency_per_week,created_at,training_goal",
+                  )
+                  .eq("user_id", user.id)
+                  .order("created_at", {
+                    ascending: false,
+                  })
+                  .limit(1)
+                  .maybeSingle(),
+              ]),
+            ([profile, activity, recommendation]) =>
+              profile.error?.message ||
+              activity.error?.message ||
+              recommendation.error?.message,
+          );
 
         if (!active) return;
 
         const firstError =
           profileRes.error || activityRes.error || recommendationRes.error;
 
+        // Hentikan pemrosesan jika query gagal
         if (firstError) {
           setError(firstError.message);
+          return;
         }
 
         const meta = user.user_metadata || {};
 
-        const dbProfile = profileRes.data as Profile | null;
+        const dbProfile = profileRes.data as unknown as Profile | null;
 
         const fallbackProfile: Profile = {
           user_id: user.id,
@@ -758,11 +809,15 @@ export default function Dashboard() {
 
         setProfile(dbProfile || fallbackProfile);
 
-        setActivities((activityRes.data || []) as ActivityRow[]);
+        setActivities((activityRes.data || []) as unknown as ActivityRow[]);
 
-        setRecommendation(recommendationRes.data as RecommendationRow | null);
+        setRecommendation(
+          recommendationRes.data as unknown as RecommendationRow | null,
+        );
       } catch (err) {
         if (!active) return;
+
+        console.error("Dashboard load error:", err);
 
         setError(
           err instanceof Error
@@ -776,7 +831,7 @@ export default function Dashboard() {
       }
     }
 
-    load();
+    void load();
 
     return () => {
       active = false;
@@ -844,23 +899,28 @@ export default function Dashboard() {
   const chartData = useMemo<DistancePoint[]>(() => {
     const isWeekly = distancePeriod === "weekly";
 
-    const buckets = Array.from({ length: isWeekly ? 8 : 6 }, (_, index) => {
-      const date = isWeekly
-        ? addDays(startOfWeek(now), (index - 7) * 7)
-        : new Date(now.getFullYear(), now.getMonth() + index - 5, 1);
+    const buckets = Array.from(
+      {
+        length: isWeekly ? 8 : 6,
+      },
+      (_, index) => {
+        const date = isWeekly
+          ? addDays(startOfWeek(now), (index - 7) * 7)
+          : new Date(now.getFullYear(), now.getMonth() + index - 5, 1);
 
-      return {
-        key: isWeekly ? dateKey(date) : monthKey(date),
+        return {
+          key: isWeekly ? dateKey(date) : monthKey(date),
 
-        label: isWeekly
-          ? shortDate(date)
-          : date.toLocaleDateString("id-ID", {
-              month: "short",
-            }),
+          label: isWeekly
+            ? shortDate(date)
+            : date.toLocaleDateString("id-ID", {
+                month: "short",
+              }),
 
-        km: 0,
-      };
-    });
+          km: 0,
+        };
+      },
+    );
 
     const bucketMap = new Map(buckets.map((bucket) => [bucket.key, bucket]));
 
@@ -891,28 +951,33 @@ export default function Dashboard() {
   const frequencyData = useMemo<FrequencyPoint[]>(() => {
     const isWeekly = frequencyPeriod === "weekly";
 
-    const buckets = Array.from({ length: isWeekly ? 8 : 6 }, (_, index) => {
-      const date = isWeekly
-        ? addDays(startOfWeek(now), (index - 7) * 7)
-        : new Date(now.getFullYear(), now.getMonth() + index - 5, 1);
+    const buckets = Array.from(
+      {
+        length: isWeekly ? 8 : 6,
+      },
+      (_, index) => {
+        const date = isWeekly
+          ? addDays(startOfWeek(now), (index - 7) * 7)
+          : new Date(now.getFullYear(), now.getMonth() + index - 5, 1);
 
-      const endDate = isWeekly
-        ? addDays(date, 6)
-        : new Date(date.getFullYear(), date.getMonth() + 1, 0);
+        const endDate = isWeekly
+          ? addDays(date, 6)
+          : new Date(date.getFullYear(), date.getMonth() + 1, 0);
 
-      return {
-        key: isWeekly ? dateKey(date) : monthKey(date),
+        return {
+          key: isWeekly ? dateKey(date) : monthKey(date),
 
-        label: isWeekly
-          ? `${shortDate(date)}–${shortDate(endDate)}`
-          : date.toLocaleDateString("id-ID", {
-              month: "short",
-              year: "numeric",
-            }),
+          label: isWeekly
+            ? `${shortDate(date)}–${shortDate(endDate)}`
+            : date.toLocaleDateString("id-ID", {
+                month: "short",
+                year: "numeric",
+              }),
 
-        sessions: 0,
-      };
-    });
+          sessions: 0,
+        };
+      },
+    );
 
     const bucketMap = new Map(buckets.map((bucket) => [bucket.key, bucket]));
 
