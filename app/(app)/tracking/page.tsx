@@ -602,7 +602,7 @@ export default function TrackingPage() {
       }
 
       setRec(latest);
-      setActivities((activityData || []) as RunningActivity[]);
+      setActivities((activityData || []) as unknown as RunningActivity[]);
       setWeekStart(selectedWeek);
       setEffectiveStart(start);
       setNow(today);
