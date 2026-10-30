@@ -565,7 +565,7 @@ export default function TrackingPage() {
         return;
       }
 
-      const latest = recommendation as Recommendation;
+      const latest = recommendation as unknown as Recommendation;
 
       // Rekomendasi berlaku mulai Senin
       // setelah rekomendasi dibuat.
