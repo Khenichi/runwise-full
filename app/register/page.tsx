@@ -245,21 +245,19 @@ export default function RegisterPage() {
         throw signUpError;
       }
 
+      // Hapus session otomatis jika Confirm Email dinonaktifkan
       if (data.session) {
-        router.replace("/dashboard");
-        router.refresh();
-        return;
+        const { error: signOutError } = await supabase.auth.signOut();
+
+        if (signOutError) {
+          throw signOutError;
+        }
       }
 
-      setSuccess(
-        "Registrasi berhasil! Silakan periksa email untuk verifikasi akun, kemudian masuk melalui halaman login.",
-      );
-
-      setForm((previous) => ({
-        ...previous,
-        password: "",
-        confirmPassword: "",
-      }));
+      // Arahkan ke halaman konfirmasi setelah registrasi
+      router.replace("/auth/confirmed?mode=registered");
+      router.refresh();
+      return;
     } catch (err) {
       console.error("Register error:", err);
 

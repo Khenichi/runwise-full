@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { FormEvent, ReactNode } from "react";
+import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   Activity,
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   CalendarDays,
   Check,
@@ -13,20 +14,18 @@ import {
   Clock3,
   Footprints,
   Gauge,
-  HeartPulse,
   Info,
   Loader2,
-  Minus,
   Plus,
   Route,
   Target,
   X,
 } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
 
 import PageHeader from "@/components/PageHeader";
 import { supabase } from "@/lib/supabase";
 import type { Goal, PlanDay } from "@/lib/runwise-engine";
+import { ageOnDate } from "@/lib/hr-preprocessing";
 
 // =====================================================
 // TYPES
@@ -35,22 +34,23 @@ import type { Goal, PlanDay } from "@/lib/runwise-engine";
 type Recommendation = {
   recommendation_id: string;
   recommended_frequency_per_week: number;
-  cluster_label: number;
   training_goal: Goal | null;
   training_plan: PlanDay[] | null;
   recommendation_reason: string | null;
   created_at: string;
 };
 
-type ActivityRow = {
+type RunningActivity = {
   activity_id: string;
   start_time: string;
-  duration_min: number;
   distance_km: number;
+  duration_min: number;
   pace_min_per_km: number;
-  average_hr: number;
-  peak_hr: number;
+  average_hr: number | null;
+  peak_hr: number | null;
   rpe: number | null;
+  recommendation_id: string | null;
+  planned_date: string | null;
 };
 
 type ActivityForm = {
@@ -60,6 +60,14 @@ type ActivityForm = {
   averageHr: string;
   peakHr: string;
   rpe: number;
+  plannedDate: string;
+};
+
+type PlannedSession = {
+  date: Date;
+  dateKey: string;
+  plan: PlanDay;
+  completedBy: RunningActivity | null;
 };
 
 const DAYS = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
@@ -83,28 +91,28 @@ const GOAL_NAMES: Record<string, string> = {
 };
 
 // =====================================================
-// HELPERS
+// DATE HELPERS
 // =====================================================
 
-function startOfDay(date: Date) {
+function startOfDay(date: Date): Date {
   const result = new Date(date);
   result.setHours(0, 0, 0, 0);
   return result;
 }
 
-function startOfWeek(date: Date) {
+function startOfWeek(date: Date): Date {
   const result = startOfDay(date);
   result.setDate(result.getDate() - ((result.getDay() + 6) % 7));
   return result;
 }
 
-function addDays(date: Date, amount: number) {
+function addDays(date: Date, days: number): Date {
   const result = new Date(date);
-  result.setDate(result.getDate() + amount);
+  result.setDate(result.getDate() + days);
   return result;
 }
 
-function sameDate(a: Date, b: Date) {
+function sameDate(a: Date, b: Date): boolean {
   return (
     a.getFullYear() === b.getFullYear() &&
     a.getMonth() === b.getMonth() &&
@@ -112,7 +120,27 @@ function sameDate(a: Date, b: Date) {
   );
 }
 
-function formatDate(date: Date) {
+function dateKey(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+
+  return (
+    `${date.getFullYear()}-` +
+    `${pad(date.getMonth() + 1)}-` +
+    `${pad(date.getDate())}`
+  );
+}
+
+function toLocalInput(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+
+  return (
+    `${dateKey(date)}T` +
+    `${pad(date.getHours())}:` +
+    `${pad(date.getMinutes())}`
+  );
+}
+
+function formatDate(date: Date): string {
   return date.toLocaleDateString("id-ID", {
     day: "numeric",
     month: "short",
@@ -120,7 +148,7 @@ function formatDate(date: Date) {
   });
 }
 
-function formatLongDate(date: Date) {
+function formatLongDate(date: Date): string {
   return date.toLocaleDateString("id-ID", {
     weekday: "long",
     day: "numeric",
@@ -129,26 +157,14 @@ function formatLongDate(date: Date) {
   });
 }
 
-function formatTime(date: Date) {
+function formatTime(date: Date): string {
   return date.toLocaleTimeString("id-ID", {
     hour: "2-digit",
     minute: "2-digit",
   });
 }
 
-function toLocalInput(date: Date) {
-  const pad = (value: number) => String(value).padStart(2, "0");
-
-  return (
-    `${date.getFullYear()}-` +
-    `${pad(date.getMonth() + 1)}-` +
-    `${pad(date.getDate())}T` +
-    `${pad(date.getHours())}:` +
-    `${pad(date.getMinutes())}`
-  );
-}
-
-function formatPace(distance: number, duration: number) {
+function formatPace(distance: number, duration: number): string {
   if (
     !Number.isFinite(distance) ||
     !Number.isFinite(duration) ||
@@ -165,15 +181,7 @@ function formatPace(distance: number, duration: number) {
   );
 }
 
-function rpeLabel(value: number) {
-  if (value <= 2) return "Sangat ringan";
-  if (value <= 4) return "Ringan";
-  if (value <= 6) return "Sedang";
-  if (value <= 8) return "Berat";
-  return "Sangat berat";
-}
-
-function makeEmptyForm(date = new Date()): ActivityForm {
+function makeEmptyForm(date = new Date(), plannedDate = ""): ActivityForm {
   return {
     startTime: toLocalInput(date),
     distance: "",
@@ -181,95 +189,16 @@ function makeEmptyForm(date = new Date()): ActivityForm {
     averageHr: "",
     peakHr: "",
     rpe: 5,
+    plannedDate,
   };
 }
 
-// =====================================================
-// REUSABLE PANEL
-// =====================================================
-
-function Panel({
-  title,
-  description,
-  icon: Icon,
-  action,
-  children,
-}: {
-  title: string;
-  description?: string;
-  icon: LucideIcon;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-            <Icon size={20} />
-          </div>
-
-          <div>
-            <h2 className="font-bold text-slate-900">{title}</h2>
-
-            {description && (
-              <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                {description}
-              </p>
-            )}
-          </div>
-        </div>
-
-        {action}
-      </div>
-
-      {children}
-    </section>
-  );
-}
-
-// =====================================================
-// FORM INPUT
-// =====================================================
-
-function FormInput({
-  label,
-  value,
-  onChange,
-  type = "number",
-  placeholder,
-  min,
-  max,
-  step,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  type?: string;
-  placeholder?: string;
-  min?: number;
-  max?: number;
-  step?: string;
-}) {
-  return (
-    <label className="block min-w-0">
-      <span className="mb-2 block text-xs font-semibold text-slate-600">
-        {label}
-      </span>
-
-      <input
-        required
-        type={type}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={placeholder}
-        min={min}
-        max={max}
-        step={step}
-        className="h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/10"
-      />
-    </label>
-  );
+function rpeLabel(rpe: number): string {
+  if (rpe <= 2) return "Sangat ringan";
+  if (rpe <= 4) return "Ringan";
+  if (rpe <= 6) return "Sedang";
+  if (rpe <= 8) return "Berat";
+  return "Sangat berat";
 }
 
 // =====================================================
@@ -278,21 +207,21 @@ function FormInput({
 
 function ActivityModal({
   form,
+  setForm,
   saving,
   error,
-  onChange,
-  onSubmit,
+  pendingSessions,
   onClose,
+  onSubmit,
 }: {
   form: ActivityForm;
+  setForm: (form: ActivityForm) => void;
   saving: boolean;
   error: string;
-  onChange: (value: ActivityForm) => void;
-  onSubmit: (event: FormEvent) => void;
+  pendingSessions: PlannedSession[];
   onClose: () => void;
+  onSubmit: (event: FormEvent) => void;
 }) {
-  const pace = formatPace(Number(form.distance), Number(form.duration));
-
   useEffect(() => {
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -302,9 +231,25 @@ function ActivityModal({
     };
   }, []);
 
+  const inputClass =
+    "mt-2 h-11 w-full rounded-xl border border-slate-200 " +
+    "bg-white px-3 text-sm text-slate-800 outline-none " +
+    "focus:border-emerald-500";
+
+  const update = (field: keyof ActivityForm, value: string | number) => {
+    setForm({
+      ...form,
+      [field]: value,
+    });
+  };
+
+  const pace = formatPace(Number(form.distance), Number(form.duration));
+
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 sm:items-center sm:p-5">
-      <div
+      <button
+        type="button"
+        aria-label="Tutup modal"
         className="absolute inset-0"
         onClick={() => {
           if (!saving) onClose();
@@ -312,43 +257,33 @@ function ActivityModal({
       />
 
       <form
-        onSubmit={onSubmit}
         role="dialog"
         aria-modal="true"
         aria-label="Catat hasil latihan"
+        onSubmit={onSubmit}
         className="relative flex max-h-[100dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:max-h-[90dvh] sm:max-w-xl sm:rounded-2xl"
       >
-        {/* Header */}
-        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-100 px-5 py-5 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-              <CheckCircle2 size={22} />
-            </div>
-
-            <div>
-              <h2 className="text-lg font-bold text-slate-900">
-                Selesaikan Latihan
-              </h2>
-
-              <p className="mt-1 text-xs text-slate-500">
-                Isi hasil latihan yang sudah dilakukan.
-              </p>
-            </div>
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-5">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">
+              Catat Hasil Latihan
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Isi hasil latihan yang benar-benar dilakukan.
+            </p>
           </div>
 
           <button
             type="button"
             disabled={saving}
             onClick={onClose}
-            aria-label="Tutup"
-            className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+            className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
           >
             <X size={20} />
           </button>
         </div>
 
-        {/* Scrollable content */}
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-5">
           {error && (
             <div
               role="alert"
@@ -359,88 +294,133 @@ function ActivityModal({
             </div>
           )}
 
+          {/* LINK TO PLANNED SESSION */}
+
+          <div className="rounded-xl border border-emerald-100 bg-emerald-50 p-4">
+            <label className="block text-sm font-semibold text-slate-900">
+              Aktivitas ini untuk jadwal apa?
+            </label>
+
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+              Pilih jadwal yang ingin diselesaikan. Jika kamu berlari di luar
+              rencana, pilih aktivitas tambahan.
+            </p>
+
+            <select
+              value={form.plannedDate}
+              onChange={(event) => update("plannedDate", event.target.value)}
+              className="mt-3 h-11 w-full rounded-xl border border-emerald-200 bg-white px-3 text-sm text-slate-800 outline-none"
+            >
+              <option value="">Aktivitas tambahan / bebas</option>
+
+              {pendingSessions.map((session) => (
+                <option key={session.dateKey} value={session.dateKey}>
+                  {formatDate(session.date)} —{" "}
+                  {TRAINING_TYPES[session.plan.type] || session.plan.type}
+                </option>
+              ))}
+            </select>
+
+            {form.plannedDate && (
+              <p className="mt-3 flex items-start gap-2 text-xs leading-relaxed text-emerald-800">
+                <Info size={15} className="shrink-0" />
+                Tanggal aktivitas boleh berbeda dari jadwal. Jadwal yang dipilih
+                akan ditandai selesai setelah hasil disimpan.
+              </p>
+            )}
+          </div>
+
+          {/* ACTUAL DATA */}
+
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <FormInput
-                label="Tanggal & Waktu Latihan"
+            <label className="block sm:col-span-2">
+              <span className="text-xs font-semibold text-slate-600">
+                Tanggal & Waktu Aktual
+              </span>
+              <input
+                required
                 type="datetime-local"
                 value={form.startTime}
-                onChange={(value) =>
-                  onChange({
-                    ...form,
-                    startTime: value,
-                  })
-                }
+                onChange={(event) => update("startTime", event.target.value)}
+                className={inputClass}
               />
-            </div>
+            </label>
 
-            <FormInput
-              label="Jarak (km)"
-              value={form.distance}
-              onChange={(value) =>
-                onChange({
-                  ...form,
-                  distance: value,
-                })
-              }
-              placeholder="Contoh: 5.00"
-              min={0.01}
-              step="0.01"
-            />
+            <label className="block">
+              <span className="text-xs font-semibold text-slate-600">
+                Jarak (km)
+              </span>
+              <input
+                required
+                type="number"
+                min="0.01"
+                step="0.01"
+                placeholder="5.00"
+                value={form.distance}
+                onChange={(event) => update("distance", event.target.value)}
+                className={inputClass}
+              />
+            </label>
 
-            <FormInput
-              label="Durasi (menit)"
-              value={form.duration}
-              onChange={(value) =>
-                onChange({
-                  ...form,
-                  duration: value,
-                })
-              }
-              placeholder="Contoh: 30"
-              min={1}
-              step="1"
-            />
+            <label className="block">
+              <span className="text-xs font-semibold text-slate-600">
+                Durasi (menit)
+              </span>
+              <input
+                required
+                type="number"
+                min="0.01"
+                step="0.01"
+                placeholder="30"
+                value={form.duration}
+                onChange={(event) => update("duration", event.target.value)}
+                className={inputClass}
+              />
+            </label>
 
-            <FormInput
-              label="Average HR (bpm)"
-              value={form.averageHr}
-              onChange={(value) =>
-                onChange({
-                  ...form,
-                  averageHr: value,
-                })
-              }
-              placeholder="Contoh: 145"
-              min={35}
-              max={240}
-              step="1"
-            />
+            <label className="block">
+              <span className="text-xs font-semibold text-slate-600">
+                Average HR (bpm)
+              </span>
+              <input
+                required
+                type="number"
+                min="35"
+                max="240"
+                step="1"
+                placeholder="145"
+                value={form.averageHr}
+                onChange={(event) => update("averageHr", event.target.value)}
+                className={inputClass}
+              />
+            </label>
 
-            <FormInput
-              label="Maximum HR (bpm)"
-              value={form.peakHr}
-              onChange={(value) =>
-                onChange({
-                  ...form,
-                  peakHr: value,
-                })
-              }
-              placeholder="Contoh: 170"
-              min={35}
-              max={240}
-              step="1"
-            />
+            <label className="block">
+              <span className="text-xs font-semibold text-slate-600">
+                Maximum HR (bpm)
+              </span>
+              <input
+                required
+                type="number"
+                min="35"
+                max="240"
+                step="1"
+                placeholder="170"
+                value={form.peakHr}
+                onChange={(event) => update("peakHr", event.target.value)}
+                className={inputClass}
+              />
+            </label>
           </div>
 
           {/* RPE */}
+
           <div className="rounded-xl bg-slate-50 p-4">
-            <div className="mb-4 flex items-center justify-between gap-3">
+            <div className="mb-4 flex items-center justify-between">
               <div>
                 <p className="text-sm font-semibold text-slate-800">
                   Tingkat Usaha (RPE)
                 </p>
-
                 <p className="mt-1 text-xs text-slate-500">
                   Seberapa berat latihan terasa?
                 </p>
@@ -457,21 +437,15 @@ function ActivityModal({
               max={10}
               step={1}
               value={form.rpe}
-              onChange={(event) =>
-                onChange({
-                  ...form,
-                  rpe: Number(event.target.value),
-                })
-              }
+              onChange={(event) => update("rpe", Number(event.target.value))}
               className="w-full accent-emerald-600"
             />
 
-            <p className="mt-2 text-center text-xs font-medium text-slate-500">
+            <p className="mt-2 text-center text-xs text-slate-500">
               {rpeLabel(form.rpe)}
             </p>
           </div>
 
-          {/* Pace */}
           <div className="flex items-center justify-between rounded-xl bg-emerald-50 p-4">
             <span className="flex items-center gap-2 text-sm font-medium text-emerald-800">
               <Gauge size={17} />
@@ -484,9 +458,8 @@ function ActivityModal({
           </div>
         </div>
 
-        {/* Footer */}
         <div
-          className="flex shrink-0 gap-3 border-t border-slate-100 bg-white px-5 pt-4 sm:justify-end sm:px-6"
+          className="flex shrink-0 gap-3 border-t border-slate-100 bg-white px-5 pt-4"
           style={{
             paddingBottom: "max(1.25rem, env(safe-area-inset-bottom))",
           }}
@@ -495,7 +468,7 @@ function ActivityModal({
             type="button"
             disabled={saving}
             onClick={onClose}
-            className="flex-1 rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-600 disabled:opacity-50 sm:flex-none"
+            className="flex-1 rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-600"
           >
             Batal
           </button>
@@ -503,7 +476,7 @@ function ActivityModal({
           <button
             type="submit"
             disabled={saving}
-            className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 sm:flex-none"
+            className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-60"
           >
             {saving ? (
               <>
@@ -512,8 +485,8 @@ function ActivityModal({
               </>
             ) : (
               <>
-                <Check size={17} />
-                Simpan & Selesaikan
+                <Check size={16} />
+                Simpan Hasil
               </>
             )}
           </button>
@@ -532,29 +505,29 @@ export default function TrackingPage() {
 
   const [rec, setRec] = useState<Recommendation | null>(null);
 
-  const [activities, setActivities] = useState<ActivityRow[]>([]);
+  const [activities, setActivities] = useState<RunningActivity[]>([]);
 
   const [weekStart, setWeekStart] = useState<Date | null>(null);
 
   const [effectiveStart, setEffectiveStart] = useState<Date | null>(null);
 
+  const [now, setNow] = useState<Date | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const [error, setError] = useState("");
-  const [formError, setFormError] = useState("");
   const [notice, setNotice] = useState("");
+  const [formError, setFormError] = useState("");
 
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState<ActivityForm>(makeEmptyForm);
-
-  const [now, setNow] = useState<Date | null>(null);
+  const [form, setForm] = useState<ActivityForm>(makeEmptyForm());
 
   // ===================================================
   // LOAD DATA
   // ===================================================
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (requestedWeek?: Date) => {
     setLoading(true);
     setError("");
 
@@ -565,12 +538,17 @@ export default function TrackingPage() {
         throw new Error("Silakan login kembali.");
       }
 
+      const userId = auth.user.id;
+
       const { data: recommendation, error: recError } = await supabase
         .from("recommendation")
         .select(
-          "recommendation_id,recommended_frequency_per_week,cluster_label,training_goal,training_plan,recommendation_reason,created_at",
+          "recommendation_id," +
+            "recommended_frequency_per_week," +
+            "training_goal,training_plan," +
+            "recommendation_reason,created_at",
         )
-        .eq("user_id", auth.user.id)
+        .eq("user_id", userId)
         .order("created_at", {
           ascending: false,
         })
@@ -589,34 +567,45 @@ export default function TrackingPage() {
 
       const latest = recommendation as Recommendation;
 
-      // Tracking begins next Monday.
+      // Rekomendasi berlaku mulai Senin
+      // setelah rekomendasi dibuat.
       const start = addDays(startOfWeek(new Date(latest.created_at)), 7);
 
-      const today = startOfDay(new Date());
+      const today = new Date();
 
-      const currentWeek = today >= start ? startOfWeek(today) : start;
+      const selectedWeek = requestedWeek
+        ? startOfWeek(requestedWeek)
+        : startOfDay(today) >= start
+          ? startOfWeek(today)
+          : start;
 
-      const end = addDays(currentWeek, 7);
+      const end = addDays(selectedWeek, 7);
 
       const { data: activityData, error: activityError } = await supabase
         .from("running_activity")
         .select(
-          "activity_id,start_time,duration_min,distance_km,pace_min_per_km,average_hr,peak_hr,rpe",
+          "activity_id,start_time," +
+            "distance_km,duration_min," +
+            "pace_min_per_km,average_hr," +
+            "peak_hr,rpe," +
+            "recommendation_id,planned_date",
         )
-        .eq("user_id", auth.user.id)
-        .gte("start_time", currentWeek.toISOString())
+        .eq("user_id", userId)
+        .gte("start_time", selectedWeek.toISOString())
         .lt("start_time", end.toISOString())
         .order("start_time", {
           ascending: true,
         });
 
-      if (activityError) throw activityError;
+      if (activityError) {
+        throw activityError;
+      }
 
       setRec(latest);
-      setActivities((activityData || []) as ActivityRow[]);
-      setWeekStart(currentWeek);
+      setActivities((activityData || []) as RunningActivity[]);
+      setWeekStart(selectedWeek);
       setEffectiveStart(start);
-      setNow(new Date());
+      setNow(today);
     } catch (err) {
       console.error(err);
 
@@ -631,10 +620,118 @@ export default function TrackingPage() {
   }, [reload]);
 
   // ===================================================
-  // OPEN FORM FOR SELECTED DAY
+  // WEEK NAVIGATION
   // ===================================================
 
-  function openActivityForm(date?: Date) {
+  function changeWeek(direction: number) {
+    if (!weekStart || loading) return;
+
+    const next = addDays(weekStart, direction * 7);
+
+    if (effectiveStart && next < effectiveStart) {
+      return;
+    }
+
+    if (next > startOfWeek(new Date())) {
+      return;
+    }
+
+    void reload(next);
+  }
+
+  // ===================================================
+  // COMPUTED DATA
+  // ===================================================
+
+  const today = now || new Date();
+
+  const plan = Array.isArray(rec?.training_plan) ? rec.training_plan : [];
+
+  const target = Math.max(0, Number(rec?.recommended_frequency_per_week || 0));
+
+  const weekEnd = weekStart ? addDays(weekStart, 6) : null;
+
+  const isCurrentWeek =
+    weekStart !== null && sameDate(weekStart, startOfWeek(today));
+
+  const started =
+    effectiveStart !== null && startOfDay(today) >= effectiveStart;
+
+  // Build planned sessions for displayed week.
+  const sessions: PlannedSession[] = weekStart
+    ? plan
+        .filter((day) => day.type !== "REST")
+        .map((day) => {
+          const date = addDays(weekStart, day.dayIndex);
+
+          const key = dateKey(date);
+
+          const completedBy =
+            activities.find(
+              (activity) =>
+                activity.recommendation_id === rec?.recommendation_id &&
+                activity.planned_date === key,
+            ) || null;
+
+          return {
+            date,
+            dateKey: key,
+            plan: day,
+            completedBy,
+          };
+        })
+    : [];
+
+  const completedSessions = sessions.filter(
+    (session) => session.completedBy,
+  ).length;
+
+  const pendingSessions = sessions.filter((session) => !session.completedBy);
+
+  const totalActivities = activities.length;
+
+  const additionalActivities = activities.filter(
+    (activity) =>
+      activity.recommendation_id !== rec?.recommendation_id ||
+      !activity.planned_date,
+  ).length;
+
+  const completion =
+    sessions.length > 0
+      ? Math.round((completedSessions / sessions.length) * 100)
+      : 0;
+
+  const totalDistance = activities.reduce(
+    (sum, activity) => sum + Number(activity.distance_km || 0),
+    0,
+  );
+
+  const totalDuration = activities.reduce(
+    (sum, activity) => sum + Number(activity.duration_min || 0),
+    0,
+  );
+
+  const activeDays = new Set(
+    activities.map((activity) => dateKey(new Date(activity.start_time))),
+  ).size;
+
+  const todayActivities = activities.filter((activity) =>
+    sameDate(new Date(activity.start_time), today),
+  );
+
+  const todayIndex = (today.getDay() + 6) % 7;
+
+  const todayPlan = plan.find((day) => day.dayIndex === todayIndex);
+
+  const todaySession = sessions.find((session) =>
+    sameDate(session.date, today),
+  );
+
+  // ===================================================
+  // OPEN FORM
+  // ===================================================
+
+  function openActivityForm(date?: Date, plannedDate = "") {
     const current = new Date();
 
     let selected = current;
@@ -644,14 +741,23 @@ export default function TrackingPage() {
       selected.setHours(12, 0, 0, 0);
     }
 
-    setForm(makeEmptyForm(selected));
+    setForm(makeEmptyForm(selected, plannedDate));
+
     setFormError("");
     setNotice("");
     setShowForm(true);
   }
 
+  function closeForm() {
+    if (saving) return;
+
+    setShowForm(false);
+    setFormError("");
+    setForm(makeEmptyForm());
+  }
+
   // ===================================================
-  // SAVE ACTIVITY
+  // SAVE ACTUAL ACTIVITY
   // ===================================================
 
   async function save(event: FormEvent) {
@@ -663,8 +769,8 @@ export default function TrackingPage() {
     setFormError("");
 
     try {
-      if (!rec || !effectiveStart || !weekStart) {
-        throw new Error("Belum ada rekomendasi.");
+      if (!rec || !weekStart || !effectiveStart) {
+        throw new Error("Belum ada rekomendasi aktif.");
       }
 
       const { data: auth, error: authError } = await supabase.auth.getUser();
@@ -673,30 +779,41 @@ export default function TrackingPage() {
         throw new Error("Silakan login kembali.");
       }
 
+      const userId = auth.user.id;
+
       const date = new Date(form.startTime);
 
       const distance = Number(form.distance);
+
       const duration = Number(form.duration);
+
       const average = Number(form.averageHr);
+
       const peak = Number(form.peakHr);
+
+      // -------------------------------
+      // VALIDATION
+      // -------------------------------
 
       if (
         !form.startTime ||
         Number.isNaN(date.getTime()) ||
         date.getTime() > Date.now()
       ) {
-        throw new Error("Tanggal tidak valid atau berada di masa depan.");
+        throw new Error(
+          "Tanggal aktivitas tidak valid atau berada di masa depan.",
+        );
       }
 
       if (date < effectiveStart) {
         throw new Error(`Tracking dimulai ${formatDate(effectiveStart)}.`);
       }
 
-      const weekEnd = addDays(weekStart, 7);
+      const end = addDays(weekStart, 7);
 
-      if (date < weekStart || date >= weekEnd) {
+      if (date < weekStart || date >= end) {
         throw new Error(
-          "Pilih tanggal dalam minggu tracking yang sedang ditampilkan.",
+          "Tanggal aktual harus berada dalam minggu yang sedang ditampilkan.",
         );
       }
 
@@ -718,22 +835,48 @@ export default function TrackingPage() {
         !Number.isFinite(peak) ||
         average < 35 ||
         average > 240 ||
-        peak < 35 ||
-        peak > 240 ||
-        peak < average
+        peak < average ||
+        peak > 240
       ) {
-        throw new Error("Average HR / Maximum HR tidak valid.");
+        throw new Error("Data detak jantung tidak valid.");
       }
 
       if (!Number.isInteger(form.rpe) || form.rpe < 1 || form.rpe > 10) {
         throw new Error("RPE harus antara 1–10.");
       }
 
-      // Prevent duplicate timestamps.
+      // -------------------------------
+      // VALIDATE PLANNED SESSION
+      // -------------------------------
+
+      let linkedRecommendationId: string | null = null;
+
+      let linkedPlannedDate: string | null = null;
+
+      if (form.plannedDate) {
+        const selectedSession = pendingSessions.find(
+          (session) => session.dateKey === form.plannedDate,
+        );
+
+        if (!selectedSession) {
+          throw new Error(
+            "Jadwal yang dipilih sudah selesai atau tidak tersedia.",
+          );
+        }
+
+        linkedRecommendationId = rec.recommendation_id;
+
+        linkedPlannedDate = selectedSession.dateKey;
+      }
+
+      // -------------------------------
+      // DUPLICATE TIMESTAMP
+      // -------------------------------
+
       const { data: duplicate, error: duplicateError } = await supabase
         .from("running_activity")
         .select("activity_id")
-        .eq("user_id", auth.user.id)
+        .eq("user_id", userId)
         .eq("start_time", date.toISOString())
         .limit(1);
 
@@ -745,27 +888,73 @@ export default function TrackingPage() {
         throw new Error("Aktivitas pada waktu tersebut sudah tercatat.");
       }
 
+      // -------------------------------
+      // PROFILE AGE
+      // -------------------------------
+
+      const { data: profile, error: profileError } = await supabase
+        .from("users")
+        .select("birth_date")
+        .eq("user_id", userId)
+        .single();
+
+      if (profileError || !profile?.birth_date) {
+        throw new Error("Tanggal lahir tidak ditemukan pada profil.");
+      }
+
+      const age = ageOnDate(profile.birth_date, date.toISOString());
+
+      if (!Number.isInteger(age) || age < 18 || age > 90) {
+        throw new Error("Usia tidak valid untuk prototipe.");
+      }
+
+      // -------------------------------
+      // INSERT ACTUAL ACTIVITY
+      // -------------------------------
+
       const { error: insertError } = await supabase
         .from("running_activity")
         .insert({
-          user_id: auth.user.id,
+          user_id: userId,
+
           start_time: date.toISOString(),
-          duration_min: duration,
+
           distance_km: distance,
+          duration_min: duration,
+
           pace_min_per_km: Number((duration / distance).toFixed(4)),
+
           average_hr: average,
           peak_hr: peak,
           rpe: form.rpe,
+          age_years: age,
+
+          // Nullable for additional activity.
+          recommendation_id: linkedRecommendationId,
+
+          planned_date: linkedPlannedDate,
         });
 
-      if (insertError) throw insertError;
+      if (insertError) {
+        if (insertError.code === "23505") {
+          throw new Error(
+            "Aktivitas atau jadwal ini sudah tercatat. Muat ulang halaman.",
+          );
+        }
+
+        throw insertError;
+      }
 
       setShowForm(false);
       setForm(makeEmptyForm());
 
-      await reload();
+      await reload(weekStart);
 
-      setNotice("Latihan berhasil dicatat.");
+      setNotice(
+        linkedPlannedDate
+          ? "Hasil latihan berhasil disimpan dan jadwal ditandai selesai."
+          : "Aktivitas tambahan berhasil disimpan.",
+      );
     } catch (err) {
       console.error(err);
 
@@ -786,14 +975,11 @@ export default function TrackingPage() {
       <div className="mx-auto max-w-6xl space-y-5">
         <PageHeader
           title="Tracking Latihan"
-          description="Pantau riwayat aktivitas, perkembangan latihan, dan rekomendasi yang telah dibuat."
+          description="Pantau jadwal dan hasil latihanmu."
         />
 
-        <div className="flex min-h-72 items-center justify-center rounded-2xl border bg-white">
-          <div className="flex items-center gap-3 text-sm text-slate-500">
-            <Loader2 size={20} className="animate-spin text-emerald-600" />
-            Memuat tracking...
-          </div>
+        <div className="flex min-h-72 items-center justify-center rounded-2xl border border-slate-200 bg-white">
+          <Loader2 size={22} className="animate-spin text-emerald-600" />
         </div>
       </div>
     );
@@ -815,16 +1001,14 @@ export default function TrackingPage() {
         )}
 
         <div className="flex min-h-80 flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-8 text-center">
-          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
-            <CalendarDays size={30} />
-          </div>
+          <CalendarDays size={36} className="text-emerald-600" />
 
           <h2 className="mt-5 text-lg font-bold text-slate-900">
             Belum Ada Rencana Latihan
           </h2>
 
           <p className="mt-2 max-w-sm text-sm text-slate-500">
-            Buat rekomendasi terlebih dahulu untuk mulai memantau latihan
+            Buat rekomendasi terlebih dahulu untuk memulai tracking latihan
             mingguan.
           </p>
 
@@ -842,61 +1026,6 @@ export default function TrackingPage() {
   }
 
   // ===================================================
-  // COMPUTED DATA
-  // ===================================================
-
-  const plan = Array.isArray(rec.training_plan) ? rec.training_plan : [];
-
-  const target = Math.max(0, Number(rec.recommended_frequency_per_week) || 0);
-
-  const today = now || new Date();
-
-  const started = effectiveStart ? startOfDay(today) >= effectiveStart : false;
-
-  const actual = activities.length;
-
-  const remaining = Math.max(0, target - actual);
-
-  const completion = target > 0 ? Math.min(100, (actual / target) * 100) : 0;
-
-  const activeDays = new Set(
-    activities.map((activity) => {
-      const date = new Date(activity.start_time);
-
-      return [date.getFullYear(), date.getMonth(), date.getDate()].join("-");
-    }),
-  ).size;
-
-  const totalDistance = activities.reduce(
-    (sum, activity) => sum + Number(activity.distance_km || 0),
-    0,
-  );
-
-  const totalDuration = activities.reduce(
-    (sum, activity) => sum + Number(activity.duration_min || 0),
-    0,
-  );
-
-  const weekEnd = weekStart ? addDays(weekStart, 6) : null;
-
-  const todayIndex = (today.getDay() + 6) % 7;
-
-  const todayPlan = plan.find((day) => day.dayIndex === todayIndex);
-
-  const todayActivities = activities.filter((activity) =>
-    sameDate(new Date(activity.start_time), today),
-  );
-
-  const isTrainingToday =
-    started &&
-    weekStart !== null &&
-    sameDate(startOfWeek(today), weekStart) &&
-    todayPlan !== undefined &&
-    todayPlan.type !== "REST";
-
-  const todayDone = started && todayActivities.length > 0;
-
-  // ===================================================
   // RENDER
   // ===================================================
 
@@ -904,7 +1033,7 @@ export default function TrackingPage() {
     <div className="mx-auto max-w-6xl space-y-5 pb-12">
       <PageHeader
         title="Tracking Latihan"
-        description="Pantau jadwal dan selesaikan latihanmu setiap hari."
+        description="Pantau jadwal, catat hasil aktual, dan lihat perkembangan latihanmu."
       />
 
       {error && (
@@ -920,9 +1049,9 @@ export default function TrackingPage() {
       {notice && (
         <div
           role="status"
-          className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700"
+          className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700"
         >
-          <CheckCircle2 size={18} />
+          <CheckCircle2 size={18} className="shrink-0" />
           {notice}
         </div>
       )}
@@ -930,84 +1059,86 @@ export default function TrackingPage() {
       {/* ==========================================
           WEEKLY PROGRESS
       ========================================== */}
-      <section className="relative overflow-hidden rounded-2xl bg-slate-900 p-6 text-white sm:p-8">
-        <div className="pointer-events-none absolute -right-12 -top-16 h-48 w-48 rounded-full bg-emerald-500/10" />
 
-        <div className="relative">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <span className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1.5 text-[11px] font-semibold text-emerald-300">
-              WEEKLY PROGRESS
-            </span>
+      <section className="rounded-2xl bg-slate-900 p-6 text-white sm:p-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
+            Weekly Progress
+          </span>
 
-            <span className="text-xs text-slate-300">
-              {weekStart && weekEnd
-                ? `${formatDate(weekStart)} – ${formatDate(weekEnd)}`
-                : "—"}
-            </span>
+          <span className="text-xs text-slate-300">
+            {weekStart && weekEnd
+              ? `${formatDate(weekStart)} – ${formatDate(weekEnd)}`
+              : "—"}
+          </span>
+        </div>
+
+        <div className="mt-6 flex flex-wrap items-end justify-between gap-5">
+          <div>
+            <p className="text-sm text-slate-300">Jadwal Latihan Selesai</p>
+
+            <div className="mt-2 flex items-baseline gap-2">
+              <span className="text-5xl font-bold tabular-nums">
+                {completedSessions}
+              </span>
+
+              <span className="text-lg text-slate-300">
+                / {sessions.length || target} sesi
+              </span>
+            </div>
+
+            <p className="mt-3 text-sm text-slate-300">
+              {!started
+                ? `Mulai ${formatDate(effectiveStart || today)}`
+                : pendingSessions.length > 0
+                  ? `${pendingSessions.length} jadwal belum selesai.`
+                  : "Semua jadwal latihan selesai!"}
+            </p>
           </div>
 
-          <div className="mt-6 flex flex-wrap items-end justify-between gap-5">
-            <div>
-              <p className="text-sm text-slate-300">
-                {started ? "Sesi Latihan Selesai" : "Target Latihan Mendatang"}
-              </p>
+          <div className="flex flex-wrap gap-2">
+            <span className="rounded-lg bg-white/10 px-3 py-2 text-xs text-slate-200">
+              {rec.training_goal
+                ? GOAL_NAMES[rec.training_goal] || rec.training_goal
+                : "Latihan Mingguan"}
+            </span>
 
-              <div className="mt-2 flex items-baseline gap-2">
-                <span className="text-5xl font-bold tabular-nums">
-                  {started ? actual : 0}
-                </span>
+            <span className="rounded-lg bg-white/10 px-3 py-2 text-xs text-slate-200">
+              {totalActivities} aktivitas aktual
+            </span>
+          </div>
+        </div>
 
-                <span className="text-lg text-slate-300">/ {target} sesi</span>
-              </div>
+        <div className="mt-7">
+          <div className="mb-2 flex justify-between text-xs">
+            <span className="text-slate-300">Penyelesaian Jadwal</span>
 
-              <p className="mt-3 text-sm text-slate-300">
-                {!started
-                  ? `Mulai ${formatDate(effectiveStart || today)}`
-                  : remaining > 0
-                    ? `${remaining} sesi lagi untuk mencapai target.`
-                    : "Target mingguan sudah tercapai!"}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              <span className="rounded-lg bg-white/10 px-3 py-2 text-xs text-slate-200">
-                Cluster {rec.cluster_label}
-              </span>
-
-              <span className="rounded-lg bg-white/10 px-3 py-2 text-xs text-slate-200">
-                {rec.training_goal
-                  ? GOAL_NAMES[rec.training_goal] || rec.training_goal
-                  : "Rekomendasi lama"}
-              </span>
-            </div>
+            <span className="font-semibold">{completion}%</span>
           </div>
 
-          <div className="mt-7">
-            <div className="mb-2 flex justify-between text-xs">
-              <span className="text-slate-300">Progress Mingguan</span>
-
-              <span className="font-semibold">
-                {started ? `${Math.round(completion)}%` : "Belum dimulai"}
-              </span>
-            </div>
-
-            <div className="h-2.5 overflow-hidden rounded-full bg-white/15">
-              <div
-                className="h-full rounded-full bg-emerald-400 transition-all duration-500"
-                style={{
-                  width: `${started ? completion : 0}%`,
-                }}
-              />
-            </div>
+          <div className="h-2.5 overflow-hidden rounded-full bg-white/15">
+            <div
+              className="h-full rounded-full bg-emerald-400 transition-all duration-500"
+              style={{
+                width: `${completion}%`,
+              }}
+            />
           </div>
         </div>
       </section>
 
       {/* ==========================================
-          COMPACT STATS
+          STATS
       ========================================== */}
-      <div className="grid grid-cols-3 gap-2 sm:gap-3">
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
+          {
+            label: "Aktivitas Aktual",
+            value: totalActivities,
+            unit: "sesi",
+            icon: Footprints,
+          },
           {
             label: "Hari Aktif",
             value: activeDays,
@@ -1016,7 +1147,7 @@ export default function TrackingPage() {
           },
           {
             label: "Total Jarak",
-            value: totalDistance.toFixed(1),
+            value: totalDistance.toFixed(2),
             unit: "km",
             icon: Route,
           },
@@ -1032,143 +1163,130 @@ export default function TrackingPage() {
           return (
             <div
               key={item.label}
-              className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-5"
+              className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
             >
-              <Icon size={19} className="mb-3 text-emerald-600" />
+              <Icon size={19} className="text-emerald-600" />
 
-              <p className="text-[11px] text-slate-500 sm:text-xs">
-                {item.label}
-              </p>
+              <p className="mt-3 text-xs text-slate-500">{item.label}</p>
 
-              <div className="mt-2 flex flex-wrap items-baseline gap-1">
-                <span className="text-xl font-bold tabular-nums text-slate-900 sm:text-2xl">
-                  {item.value}
-                </span>
-
-                <span className="text-[10px] text-slate-500 sm:text-xs">
+              <p className="mt-2 text-2xl font-bold text-slate-900">
+                {item.value}
+                <span className="ml-1 text-xs font-normal text-slate-500">
                   {item.unit}
                 </span>
-              </div>
+              </p>
             </div>
           );
         })}
       </div>
 
       {/* ==========================================
-          TODAY CHECK-IN
+          TODAY
       ========================================== */}
-      <Panel
-        title="Latihan Hari Ini"
-        description={formatLongDate(today)}
-        icon={Footprints}
-        action={
-          <span
-            className={`rounded-full px-3 py-1.5 text-xs font-semibold ${
-              todayDone
-                ? "bg-emerald-100 text-emerald-700"
-                : isTrainingToday
-                  ? "bg-amber-50 text-amber-700"
-                  : "bg-slate-100 text-slate-600"
-            }`}
-          >
-            {todayDone
-              ? "Sudah Tercatat"
-              : !started
-                ? "Belum Dimulai"
-                : isTrainingToday
-                  ? "Terjadwal"
-                  : "Tidak Terjadwal"}
-          </span>
-        }
-      >
-        <div className="flex flex-col gap-4 rounded-xl bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-          <div className="flex items-center gap-4">
-            <div
-              className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${
-                todayDone
-                  ? "bg-emerald-600 text-white"
-                  : "bg-white text-emerald-600"
-              }`}
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <div className="mb-5 flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+            <Activity size={20} />
+          </div>
+
+          <div>
+            <h2 className="font-bold text-slate-900">Latihan Hari Ini</h2>
+
+            <p className="mt-1 text-xs text-slate-500">
+              {formatLongDate(today)}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-4 rounded-xl bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="font-semibold text-slate-900">
+              {!started
+                ? "Jadwal Belum Dimulai"
+                : todaySession?.completedBy
+                  ? "Jadwal Hari Ini Selesai"
+                  : todayPlan && todayPlan.type !== "REST"
+                    ? TRAINING_TYPES[todayPlan.type] || todayPlan.type
+                    : "Hari Istirahat"}
+            </p>
+
+            <p className="mt-1 text-xs leading-relaxed text-slate-500">
+              {todayActivities.length > 0
+                ? `${todayActivities.length} aktivitas aktual tercatat hari ini.`
+                : todayPlan && todayPlan.type !== "REST"
+                  ? `${todayPlan.minutes || 0} menit sesuai rencana.`
+                  : "Tidak ada latihan terjadwal hari ini."}
+            </p>
+          </div>
+
+          {started && isCurrentWeek && (
+            <button
+              type="button"
+              onClick={() =>
+                openActivityForm(
+                  today,
+                  todaySession && !todaySession.completedBy
+                    ? todaySession.dateKey
+                    : "",
+                )
+              }
+              className="flex shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-700"
             >
-              {todayDone ? <Check size={24} /> : <Activity size={24} />}
-            </div>
+              <Plus size={17} />
+              Catat Aktivitas
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* ==========================================
+          WEEKLY SCHEDULE
+      ========================================== */}
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <CalendarDays size={21} className="text-emerald-600" />
 
             <div>
-              <h3 className="font-bold text-slate-900">
-                {!started
-                  ? "Jadwal Belum Dimulai"
-                  : todayDone
-                    ? "Latihan Tercatat!"
-                    : isTrainingToday
-                      ? TRAINING_TYPES[todayPlan!.type] || todayPlan!.type
-                      : "Tidak Ada Latihan Terjadwal"}
-              </h3>
+              <h2 className="font-bold text-slate-900">Jadwal Mingguan</h2>
 
-              <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                {!started
-                  ? "Tracking akan aktif pada minggu yang dijadwalkan."
-                  : todayDone
-                    ? `${todayActivities.length} sesi sudah dicatat hari ini.`
-                    : isTrainingToday
-                      ? `${
-                          todayPlan?.minutes || 0
-                        } menit sesuai rencana latihan.`
-                      : "Kamu bisa beristirahat atau mencatat latihan tambahan."}
+              <p className="mt-1 text-xs text-slate-500">
+                Jadwal dan penyelesaian latihan
               </p>
             </div>
           </div>
 
-          {started && (
+          <div className="flex gap-2">
             <button
               type="button"
-              onClick={() => openActivityForm()}
-              className="flex shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-emerald-700"
+              disabled={
+                loading ||
+                !weekStart ||
+                !effectiveStart ||
+                addDays(weekStart, -7) < effectiveStart
+              }
+              onClick={() => changeWeek(-1)}
+              className="rounded-lg border border-slate-200 p-2 text-slate-600 disabled:opacity-30"
+              aria-label="Minggu sebelumnya"
             >
-              {todayDone ? (
-                <>
-                  <Plus size={17} />
-                  Tambah Sesi
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 size={17} />
-                  {isTrainingToday ? "Selesaikan Latihan" : "Catat Aktivitas"}
-                </>
-              )}
+              <ArrowLeft size={17} />
             </button>
-          )}
-        </div>
 
-        <p className="mt-3 flex items-start gap-2 text-xs leading-relaxed text-slate-500">
-          <Info size={14} className="mt-0.5 shrink-0" />
-          Status selesai muncul otomatis setelah hasil latihan berhasil
-          disimpan.
-        </p>
-      </Panel>
-
-      {/* ==========================================
-          WEEKLY CHECKLIST
-      ========================================== */}
-      <Panel
-        title="Jadwal Mingguan"
-        description={
-          weekStart && weekEnd
-            ? `${formatDate(weekStart)} – ${formatDate(weekEnd)}`
-            : "Senin sampai Minggu"
-        }
-        icon={CalendarDays}
-        action={
-          <span className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700">
-            {actual} sesi tercatat
-          </span>
-        }
-      >
-        {!plan.length && (
-          <div className="mb-4 rounded-xl bg-amber-50 p-4 text-xs leading-relaxed text-amber-800">
-            Rekomendasi ini belum mempunyai detail sesi harian. Buat rekomendasi
-            baru untuk menampilkan jadwal lengkap.
+            <button
+              type="button"
+              disabled={
+                loading || !weekStart || weekStart >= startOfWeek(today)
+              }
+              onClick={() => changeWeek(1)}
+              className="rounded-lg border border-slate-200 p-2 text-slate-600 disabled:opacity-30"
+              aria-label="Minggu berikutnya"
+            >
+              <ArrowRight size={17} />
+            </button>
           </div>
-        )}
+        </div>
 
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
           {Array.from({ length: 7 }, (_, index) => {
@@ -1176,37 +1294,37 @@ export default function TrackingPage() {
 
             const scheduled = plan.find((day) => day.dayIndex === index);
 
-            const completed = activities.filter((activity) =>
+            const session = sessions.find(
+              (item) => item.dateKey === dateKey(date),
+            );
+
+            const completed = session?.completedBy || null;
+
+            const actualOnDate = activities.filter((activity) =>
               sameDate(new Date(activity.start_time), date),
             );
 
-            const done = completed.length > 0;
-
-            const training =
-              scheduled !== undefined && scheduled.type !== "REST";
-
-            const isToday = sameDate(date, today);
+            const training = scheduled && scheduled.type !== "REST";
 
             const future = startOfDay(date) > startOfDay(today);
 
             const canRecord =
-              started &&
-              !future &&
-              effectiveStart !== null &&
-              date >= effectiveStart;
+              !future && effectiveStart !== null && date >= effectiveStart;
+
+            const isToday = sameDate(date, today);
 
             return (
               <div
                 key={index}
-                className={`flex min-h-44 flex-col rounded-xl border p-3 transition ${
-                  done
+                className={`flex min-h-48 flex-col rounded-xl border p-3 ${
+                  completed
                     ? "border-emerald-300 bg-emerald-50"
                     : training
                       ? "border-emerald-100 bg-emerald-50/40"
                       : "border-slate-200 bg-slate-50"
                 } ${isToday ? "ring-2 ring-emerald-500 ring-offset-1" : ""}`}
               >
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start justify-between">
                   <div>
                     <p className="text-xs font-semibold text-slate-500">
                       {SHORT_DAYS[index]}
@@ -1217,23 +1335,15 @@ export default function TrackingPage() {
                     </p>
                   </div>
 
-                  <div
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${
-                      done
-                        ? "bg-emerald-600 text-white"
-                        : "bg-white text-slate-300"
-                    }`}
-                  >
-                    {done ? <Check size={14} /> : <Minus size={13} />}
-                  </div>
+                  {completed ? (
+                    <CheckCircle2 size={19} className="text-emerald-600" />
+                  ) : (
+                    <span className="h-2.5 w-2.5 rounded-full bg-slate-300" />
+                  )}
                 </div>
 
                 <div className="mt-4 flex-1">
-                  <p
-                    className={`text-xs font-semibold ${
-                      training ? "text-emerald-800" : "text-slate-500"
-                    }`}
-                  >
+                  <p className="text-xs font-semibold text-slate-800">
                     {scheduled
                       ? TRAINING_TYPES[scheduled.type] || scheduled.type
                       : "—"}
@@ -1242,21 +1352,30 @@ export default function TrackingPage() {
                   <p className="mt-1 text-[11px] text-slate-500">
                     {scheduled?.minutes ? `${scheduled.minutes} menit` : "—"}
                   </p>
+
+                  {actualOnDate.length > 0 && (
+                    <p className="mt-3 text-[11px] text-slate-600">
+                      {actualOnDate.length} aktivitas aktual
+                    </p>
+                  )}
                 </div>
 
-                <div className="mt-3 border-t border-slate-200/70 pt-3">
-                  {done ? (
+                <div className="mt-3 border-t border-slate-200 pt-3">
+                  {completed ? (
                     <p className="text-[11px] font-semibold text-emerald-700">
-                      {completed.length} sesi tercatat
+                      <Check size={12} className="mr-1 inline" />
+                      Selesai
                     </p>
                   ) : canRecord ? (
                     <button
                       type="button"
-                      onClick={() => openActivityForm(date)}
-                      className="flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-900"
+                      onClick={() =>
+                        openActivityForm(date, session ? session.dateKey : "")
+                      }
+                      className="flex items-center gap-1 text-[11px] font-semibold text-emerald-700"
                     >
                       <Plus size={12} />
-                      Catat hasil
+                      {training ? "Catat hasil" : "Tambah aktivitas"}
                     </button>
                   ) : (
                     <p className="text-[11px] text-slate-400">
@@ -1269,61 +1388,84 @@ export default function TrackingPage() {
           })}
         </div>
 
-        <div className="mt-5 flex flex-wrap gap-4 border-t border-slate-100 pt-4 text-xs text-slate-500">
-          <span className="flex items-center gap-2">
-            <CheckCircle2 size={14} className="text-emerald-600" />
-            Sesi tercatat
-          </span>
-
-          <span className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
-            Hari latihan
-          </span>
-
-          <span className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-full bg-slate-300" />
-            Istirahat
-          </span>
-        </div>
-      </Panel>
-
-      {/* ==========================================
-          RECOMMENDATION REASON
-      ========================================== */}
-      <Panel
-        title="Dasar Rekomendasi"
-        description="Mengapa jadwal ini direkomendasikan."
-        icon={Target}
-      >
-        <p className="text-sm leading-7 text-slate-600">
-          {rec.recommendation_reason ||
-            "Rekomendasi dibuat dengan aturan sistem sebelumnya."}
+        <p className="mt-5 flex items-start gap-2 border-t border-slate-100 pt-4 text-xs leading-relaxed text-slate-500">
+          <Info size={15} className="shrink-0" />
+          Jadwal selesai hanya jika aktivitas dihubungkan ke jadwal tersebut.
+          Aktivitas tambahan tetap tersimpan sebagai latihan aktual, tanpa
+          menyelesaikan jadwal lain.
         </p>
-      </Panel>
+      </section>
 
       {/* ==========================================
-          RECORDED ACTIVITIES
+          ADDITIONAL ACTIVITY
       ========================================== */}
-      <Panel
-        title="Riwayat Latihan Minggu Ini"
-        description="Hasil latihan yang sudah kamu catat."
-        icon={Activity}
-        action={
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+              <Plus size={20} />
+            </div>
+
+            <div>
+              <h2 className="font-bold text-slate-900">Aktivitas Tambahan</h2>
+
+              <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                Lari di luar jadwal atau ingin mencatat latihan bebas? Aktivitas
+                tetap masuk ke riwayat.
+              </p>
+
+              <p className="mt-2 text-xs font-semibold text-slate-600">
+                {additionalActivities} aktivitas tambahan minggu ini
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={!started || !isCurrentWeek}
+            onClick={() => openActivityForm(today)}
+            className="flex shrink-0 items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700 disabled:opacity-50"
+          >
+            <Plus size={16} />
+            Tambah Aktivitas
+          </button>
+        </div>
+      </section>
+
+      {/* ==========================================
+          ACTIVITY HISTORY
+      ========================================== */}
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <div className="mb-5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <Activity size={21} className="text-emerald-600" />
+
+            <div>
+              <h2 className="font-bold text-slate-900">Riwayat Latihan</h2>
+
+              <p className="mt-1 text-xs text-slate-500">
+                Hasil aktual minggu ini
+              </p>
+            </div>
+          </div>
+
           <span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-600">
             {activities.length} sesi
           </span>
-        }
-      >
+        </div>
+
         {activities.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-8 text-center">
-            <Footprints size={25} className="mx-auto text-slate-400" />
+          <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-8 text-center">
+            <Footprints size={28} className="mx-auto text-slate-400" />
 
             <p className="mt-3 text-sm font-semibold text-slate-700">
               Belum Ada Latihan Tercatat
             </p>
 
             <p className="mt-1 text-xs text-slate-500">
-              Selesaikan latihan untuk mulai mengisi riwayat minggu ini.
+              Catat latihan yang sudah dilakukan untuk mengisi riwayat.
             </p>
           </div>
         ) : (
@@ -1331,16 +1473,19 @@ export default function TrackingPage() {
             {[...activities].reverse().map((activity) => {
               const date = new Date(activity.start_time);
 
+              const linked =
+                activity.recommendation_id === rec.recommendation_id &&
+                Boolean(activity.planned_date);
+
+              const rescheduled =
+                linked && activity.planned_date !== dateKey(date);
+
               return (
                 <div
                   key={activity.activity_id}
-                  className="flex flex-col gap-3 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between"
+                  className="rounded-xl border border-slate-200 p-4"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-                      <CheckCircle2 size={19} />
-                    </div>
-
+                  <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <p className="text-sm font-semibold text-slate-900">
                         {formatLongDate(date)}
@@ -1350,48 +1495,113 @@ export default function TrackingPage() {
                         {formatTime(date)}
                       </p>
                     </div>
+
+                    <span
+                      className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
+                        linked
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {linked ? "Sesuai rencana" : "Aktivitas tambahan"}
+                    </span>
                   </div>
 
-                  <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs text-slate-600">
-                    <span className="font-semibold">
-                      {Number(activity.distance_km).toFixed(2)} km
+                  <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-600">
+                    <span>
+                      <strong className="text-slate-900">
+                        {Number(activity.distance_km).toFixed(2)}
+                      </strong>{" "}
+                      km
                     </span>
 
                     <span>{activity.duration_min} menit</span>
 
-                    <span>HR {activity.average_hr} bpm</span>
+                    <span>
+                      {formatPace(activity.distance_km, activity.duration_min)}{" "}
+                      /km
+                    </span>
+
+                    <span>HR {activity.average_hr ?? "—"}</span>
+
+                    <span>RPE {activity.rpe ?? "—"}</span>
                   </div>
+
+                  {rescheduled && (
+                    <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                      <CalendarDays size={13} className="mr-1 inline" />
+                      Pengganti jadwal{" "}
+                      {formatDate(
+                        new Date(`${activity.planned_date}T12:00:00`),
+                      )}
+                    </p>
+                  )}
                 </div>
               );
             })}
           </div>
         )}
+      </section>
 
-        <p className="mt-4 flex items-start gap-2 text-xs leading-relaxed text-slate-500">
-          <Info size={14} className="mt-0.5 shrink-0" />
-          Latihan tambahan tetap dihitung sebagai sesi aktual. Tanda centang
-          menunjukkan adanya aktivitas yang tercatat pada hari tersebut, bukan
-          verifikasi bahwa jenis latihan persis sesuai rencana.
+      {/* ==========================================
+          RECOMMENDATION REASON
+      ========================================== */}
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <div className="mb-3 flex items-center gap-2">
+          <Target size={19} className="text-emerald-600" />
+
+          <h2 className="font-bold text-slate-900">Dasar Rekomendasi</h2>
+        </div>
+
+        <p className="text-sm leading-7 text-slate-600">
+          {rec.recommendation_reason ||
+            "Rencana latihan dibuat berdasarkan informasi dan tujuan latihan yang tersedia."}
         </p>
-      </Panel>
+      </section>
+
+      {/* ==========================================
+          NEXT RECOMMENDATION
+      ========================================== */}
+
+      <section className="rounded-2xl border border-emerald-100 bg-emerald-50/60 p-5 sm:p-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="font-bold text-slate-900">
+              Ingin Membuat Rekomendasi Baru?
+            </h2>
+
+            <p className="mt-2 max-w-xl text-xs leading-relaxed text-slate-600">
+              Aktivitas aktual yang kamu catat akan digunakan sebagai riwayat
+              latihan untuk rekomendasi berikutnya. Kamu bebas membuat
+              rekomendasi kapan saja, tanpa kewajiban setiap minggu.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => router.push("/recommendation")}
+            className="flex shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-700"
+          >
+            Buat Rekomendasi Baru
+            <ArrowRight size={16} />
+          </button>
+        </div>
+      </section>
 
       {/* ==========================================
           MODAL
       ========================================== */}
+
       {showForm && (
         <ActivityModal
           form={form}
+          setForm={setForm}
           saving={saving}
           error={formError}
-          onChange={setForm}
+          pendingSessions={pendingSessions}
+          onClose={closeForm}
           onSubmit={save}
-          onClose={() => {
-            if (saving) return;
-
-            setShowForm(false);
-            setFormError("");
-            setForm(makeEmptyForm());
-          }}
         />
       )}
     </div>

@@ -2,11 +2,14 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+
 import PageHeader from "@/components/PageHeader";
 import StatCard from "@/components/StatCard";
 import DistanceChart, { type DistancePoint } from "@/components/DistanceChart";
+
 import { supabase } from "@/lib/supabase";
 import { formatDateId, getAge } from "@/lib/date";
+
 import {
   Activity,
   CalendarDays,
@@ -15,7 +18,6 @@ import {
   MapPin,
   Target,
   TrendingUp,
-  UserRound,
 } from "lucide-react";
 
 // =====================================================
@@ -42,22 +44,18 @@ type ActivityRow = {
 };
 
 type RecommendationRow = {
-  cluster_label: number;
   selected_intensity: string;
   recommended_frequency_per_week: number;
   created_at: string;
+  training_goal?: string | null;
 };
 
-type WeeklyPoint = {
+type ChartPeriod = "weekly" | "monthly";
+
+type FrequencyPoint = {
   key: string;
   label: string;
   sessions: number;
-};
-
-type CalendarDay = {
-  key: string;
-  date: Date;
-  count: number;
 };
 
 // =====================================================
@@ -127,6 +125,10 @@ function shortDate(date: Date): string {
   });
 }
 
+function monthKey(date: Date): string {
+  return `${date.getFullYear()}-${date.getMonth()}`;
+}
+
 function getActivityDate(activity: ActivityRow): Date | null {
   const date = new Date(activity.start_time);
   return Number.isNaN(date.getTime()) ? null : date;
@@ -144,7 +146,7 @@ function getActivityPace(activity: ActivityRow): number {
 }
 
 // =====================================================
-// REUSABLE CARD
+// REUSABLE COMPONENTS
 // =====================================================
 
 function SectionCard({
@@ -193,47 +195,79 @@ function EmptyState({
   );
 }
 
+function PeriodSelect({
+  value,
+  onChange,
+  label,
+}: {
+  value: ChartPeriod;
+  onChange: (value: ChartPeriod) => void;
+  label: string;
+}) {
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      onChange={(event) => onChange(event.target.value as ChartPeriod)}
+      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 outline-none transition focus:border-emerald-500"
+    >
+      <option value="weekly">Mingguan</option>
+      <option value="monthly">Bulanan</option>
+    </select>
+  );
+}
+
 // =====================================================
-// WEEKLY FREQUENCY CHART
+// FREQUENCY CHART
 // =====================================================
 
-
-function WeeklyFrequencyChart({ data }: { data: WeeklyPoint[] }) {
+function FrequencyChart({
+  data,
+  period,
+}: {
+  data: FrequencyPoint[];
+  period: ChartPeriod;
+}) {
   const max = Math.max(1, ...data.map((item) => item.sessions));
 
   return (
     <div className="w-full min-w-0">
-      {/* Chart description */}
       <div className="mb-5 flex items-center justify-between gap-3">
-        <p className="text-xs text-slate-500">Total sesi setiap minggu</p>
+        <p className="text-xs text-slate-500">
+          {period === "weekly"
+            ? "Total sesi setiap minggu"
+            : "Total sesi setiap bulan"}
+        </p>
 
         <span className="shrink-0 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-medium text-emerald-700">
-          8 Minggu
+          {period === "weekly" ? "8 Minggu" : "6 Bulan"}
         </span>
       </div>
 
-      {/* Chart */}
       <div className="w-full overflow-x-auto pb-1">
-        <div className="grid min-w-[440px] grid-cols-8 gap-2">
+        <div
+          className={`grid min-w-[440px] gap-2 ${
+            period === "weekly" ? "grid-cols-8" : "grid-cols-6"
+          }`}
+        >
           {data.map((item) => {
             const height =
               item.sessions > 0 ? Math.max(5, (item.sessions / max) * 100) : 0;
 
-            const [startLabel, endLabel] = item.label.split("–");
+            const [startLabel, endLabel] =
+              period === "weekly" ? item.label.split("–") : [item.label, ""];
 
             return (
               <div
                 key={item.key}
                 className="flex min-w-0 flex-col items-center"
               >
-                {/* Session count */}
                 <div className="mb-2 flex h-6 items-center justify-center">
                   <span className="text-xs font-semibold tabular-nums text-slate-700">
                     {item.sessions}
                   </span>
                 </div>
 
-                {/* Bar */}
                 <div className="flex h-36 w-full items-end justify-center rounded-lg bg-slate-50">
                   <div
                     className={`w-full max-w-9 rounded-t-md transition-all duration-300 ${
@@ -246,15 +280,16 @@ function WeeklyFrequencyChart({ data }: { data: WeeklyPoint[] }) {
                   />
                 </div>
 
-                {/* Fixed-height date labels */}
                 <div className="mt-3 flex h-11 w-full flex-col items-center justify-start gap-0.5 text-center">
                   <span className="whitespace-nowrap text-[10px] font-medium leading-4 text-slate-600">
                     {startLabel}
                   </span>
 
-                  <span className="whitespace-nowrap text-[10px] leading-4 text-slate-400">
-                    {endLabel}
-                  </span>
+                  {endLabel && (
+                    <span className="whitespace-nowrap text-[10px] leading-4 text-slate-400">
+                      {endLabel}
+                    </span>
+                  )}
                 </div>
               </div>
             );
@@ -262,23 +297,22 @@ function WeeklyFrequencyChart({ data }: { data: WeeklyPoint[] }) {
         </div>
       </div>
 
-      {/* Footer */}
       <div className="mt-4 flex items-center gap-2 border-t border-slate-100 pt-4">
         <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />
 
         <p className="text-xs text-slate-500">
-          Setiap batang mewakili satu minggu (Senin–Minggu)
+          {period === "weekly"
+            ? "Setiap batang mewakili satu minggu (Senin–Minggu)"
+            : "Setiap batang mewakili satu bulan kalender"}
         </p>
       </div>
     </div>
   );
 }
 
-
 // =====================================================
 // ACTIVITY CALENDAR
 // =====================================================
-
 
 function ActivityCalendar({
   activities,
@@ -308,11 +342,8 @@ function ActivityCalendar({
 
     const firstDate = new Date(year, month, 1);
     const lastDate = new Date(year, month + 1, 0);
-
-    // Senin = 0, Minggu = 6
     const offset = (firstDate.getDay() + 6) % 7;
 
-    // Selalu isi kalender sampai akhir minggu
     const totalCells = Math.ceil((offset + lastDate.getDate()) / 7) * 7;
 
     const days = Array.from({ length: totalCells }, (_, index) => {
@@ -381,7 +412,6 @@ function ActivityCalendar({
 
   return (
     <div className="w-full min-w-0">
-      {/* Month navigation */}
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-base font-bold capitalize text-slate-900">
           {monthLabel}
@@ -420,7 +450,6 @@ function ActivityCalendar({
         </div>
       </div>
 
-      {/* Monthly summary */}
       <div className="mb-5 grid grid-cols-2 gap-3">
         <div className="rounded-xl bg-emerald-50 p-4">
           <p className="text-xs text-slate-500">Hari Aktif</p>
@@ -445,7 +474,6 @@ function ActivityCalendar({
         </div>
       </div>
 
-      {/* Calendar grid */}
       <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
         {["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"].map((day) => (
           <div
@@ -486,7 +514,6 @@ function ActivityCalendar({
         ))}
       </div>
 
-      {/* Legend */}
       <div className="mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
         <span className="text-[11px] text-slate-400">0 sesi</span>
 
@@ -501,7 +528,6 @@ function ActivityCalendar({
   );
 }
 
-
 // =====================================================
 // PROFILE CARD
 // =====================================================
@@ -515,13 +541,14 @@ function ProfileCard({
 }) {
   const name = profile?.name || "Pengguna RunWise";
 
-  const initials = name
-    .split(" ")
-    .filter(Boolean)
-    .map((word) => word[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
+  const initials =
+    name
+      .split(" ")
+      .filter(Boolean)
+      .map((word) => word[0])
+      .join("")
+      .slice(0, 2)
+      .toUpperCase() || "RW";
 
   const age = profile?.birth_date ? getAge(profile.birth_date) : null;
 
@@ -576,6 +603,7 @@ function ProfileCard({
 
 // =====================================================
 // RECOMMENDATION CARD
+// Tidak menampilkan cluster atau informasi model.
 // =====================================================
 
 function RecommendationCard({
@@ -586,7 +614,7 @@ function RecommendationCard({
   return (
     <SectionCard
       title="Rekomendasi Terbaru"
-      subtitle="Hasil analisis latihan terakhir"
+      subtitle="Rencana latihan terakhir Anda"
       icon={Target}
     >
       {!recommendation ? (
@@ -596,18 +624,12 @@ function RecommendationCard({
       ) : (
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-3">
-            <span className="text-sm text-slate-500">Cluster</span>
-
-            <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
-              Cluster {recommendation.cluster_label}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between gap-3">
             <span className="text-sm text-slate-500">Tujuan Latihan</span>
 
-            <span className="text-right text-sm font-semibold text-slate-800">
-              {recommendation.selected_intensity}
+            <span className="text-right text-sm font-semibold capitalize text-slate-800">
+              {recommendation.training_goal ||
+                recommendation.selected_intensity ||
+                "-"}
             </span>
           </div>
 
@@ -630,7 +652,7 @@ function RecommendationCard({
 }
 
 // =====================================================
-// DASHBOARD PAGE
+// DASHBOARD
 // =====================================================
 
 export default function Dashboard() {
@@ -645,6 +667,11 @@ export default function Dashboard() {
   const [error, setError] = useState("");
 
   const [now] = useState(() => new Date());
+
+  // Filter grafik independen
+  const [distancePeriod, setDistancePeriod] = useState<ChartPeriod>("monthly");
+
+  const [frequencyPeriod, setFrequencyPeriod] = useState<ChartPeriod>("weekly");
 
   // ===================================================
   // FETCH DATA
@@ -669,7 +696,6 @@ export default function Dashboard() {
             authError?.message ||
               "Sesi login tidak ditemukan. Silakan masuk kembali.",
           );
-
           return;
         }
 
@@ -693,7 +719,7 @@ export default function Dashboard() {
           supabase
             .from("recommendation")
             .select(
-              "cluster_label,selected_intensity,recommended_frequency_per_week,created_at",
+              "selected_intensity,recommended_frequency_per_week,created_at,training_goal",
             )
             .eq("user_id", user.id)
             .order("created_at", {
@@ -812,36 +838,40 @@ export default function Dashboard() {
   }, [activities, now]);
 
   // ===================================================
-  // MONTHLY DISTANCE
+  // DISTANCE CHART - WEEKLY / MONTHLY
   // ===================================================
 
   const chartData = useMemo<DistancePoint[]>(() => {
-    const buckets: {
-      key: string;
-      label: string;
-      km: number;
-    }[] = [];
+    const isWeekly = distancePeriod === "weekly";
 
-    for (let i = 5; i >= 0; i--) {
-      const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const buckets = Array.from({ length: isWeekly ? 8 : 6 }, (_, index) => {
+      const date = isWeekly
+        ? addDays(startOfWeek(now), (index - 7) * 7)
+        : new Date(now.getFullYear(), now.getMonth() + index - 5, 1);
 
-      buckets.push({
-        key: `${date.getFullYear()}-${date.getMonth()}`,
-        label: date.toLocaleDateString("id-ID", {
-          month: "short",
-        }),
+      return {
+        key: isWeekly ? dateKey(date) : monthKey(date),
+
+        label: isWeekly
+          ? shortDate(date)
+          : date.toLocaleDateString("id-ID", {
+              month: "short",
+            }),
+
         km: 0,
-      });
-    }
+      };
+    });
+
+    const bucketMap = new Map(buckets.map((bucket) => [bucket.key, bucket]));
 
     for (const activity of activities) {
       const date = getActivityDate(activity);
 
       if (!date || date > now) continue;
 
-      const key = `${date.getFullYear()}-${date.getMonth()}`;
+      const key = isWeekly ? dateKey(startOfWeek(date)) : monthKey(date);
 
-      const bucket = buckets.find((item) => item.key === key);
+      const bucket = bucketMap.get(key);
 
       if (bucket) {
         bucket.km += Math.max(0, number(activity.distance_km));
@@ -852,45 +882,48 @@ export default function Dashboard() {
       m: bucket.label,
       km: Number(bucket.km.toFixed(2)),
     }));
-  }, [activities, now]);
+  }, [activities, now, distancePeriod]);
 
   // ===================================================
-  // WEEKLY FREQUENCY
+  // FREQUENCY CHART - WEEKLY / MONTHLY
   // ===================================================
 
-  const weekly = useMemo<WeeklyPoint[]>(() => {
-    const currentWeek = startOfWeek(now);
+  const frequencyData = useMemo<FrequencyPoint[]>(() => {
+    const isWeekly = frequencyPeriod === "weekly";
 
-    const buckets = Array.from({ length: 8 }, (_, index) => {
-      const date = addDays(currentWeek, (index - 7) * 7);
+    const buckets = Array.from({ length: isWeekly ? 8 : 6 }, (_, index) => {
+      const date = isWeekly
+        ? addDays(startOfWeek(now), (index - 7) * 7)
+        : new Date(now.getFullYear(), now.getMonth() + index - 5, 1);
 
-      const endDate = addDays(date, 6);
-
-      const startLabel = date.toLocaleDateString("id-ID", {
-        day: "numeric",
-        month: "short",
-      });
-
-      const endLabel = endDate.toLocaleDateString("id-ID", {
-        day: "numeric",
-        month: "short",
-      });
+      const endDate = isWeekly
+        ? addDays(date, 6)
+        : new Date(date.getFullYear(), date.getMonth() + 1, 0);
 
       return {
-        key: dateKey(date),
-        label: `${startLabel}–${endLabel}`,
+        key: isWeekly ? dateKey(date) : monthKey(date),
+
+        label: isWeekly
+          ? `${shortDate(date)}–${shortDate(endDate)}`
+          : date.toLocaleDateString("id-ID", {
+              month: "short",
+              year: "numeric",
+            }),
+
         sessions: 0,
       };
     });
+
+    const bucketMap = new Map(buckets.map((bucket) => [bucket.key, bucket]));
 
     for (const activity of activities) {
       const date = getActivityDate(activity);
 
       if (!date || date > now) continue;
 
-      const key = dateKey(startOfWeek(date));
+      const key = isWeekly ? dateKey(startOfWeek(date)) : monthKey(date);
 
-      const bucket = buckets.find((item) => item.key === key);
+      const bucket = bucketMap.get(key);
 
       if (bucket) {
         bucket.sessions += 1;
@@ -898,7 +931,7 @@ export default function Dashboard() {
     }
 
     return buckets;
-  }, [activities, now]);
+  }, [activities, now, frequencyPeriod]);
 
   // ===================================================
   // LOADING
@@ -940,9 +973,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* =============================================
-          STATISTIK UTAMA
-      ============================================= */}
+      {/* STATISTIK UTAMA */}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
@@ -976,19 +1007,15 @@ export default function Dashboard() {
         />
       </div>
 
-      {/* =============================================
-          RINGKASAN 7 HARI
-      ============================================= */}
+      {/* RINGKASAN 7 HARI */}
 
       <section className="rounded-2xl border border-emerald-100 bg-emerald-50/70 p-5">
         <div className="mb-4 flex items-center gap-2">
           <CalendarDays size={19} className="text-emerald-700" />
 
-          <div>
-            <h2 className="font-semibold text-slate-900">
-              Ringkasan 7 Hari Terakhir
-            </h2>
-          </div>
+          <h2 className="font-semibold text-slate-900">
+            Ringkasan 7 Hari Terakhir
+          </h2>
         </div>
 
         <div className="grid gap-3 sm:grid-cols-3">
@@ -1017,20 +1044,30 @@ export default function Dashboard() {
         </div>
       </section>
 
-      {/* =============================================
-          GRAFIK JARAK + PROFIL
-      ============================================= */}
+      {/* GRAFIK JARAK + PROFIL */}
 
       <div className="grid gap-5 xl:grid-cols-[1.6fr_0.85fr]">
         <SectionCard
           title="Perkembangan Jarak Lari"
-          subtitle="Total kilometer setiap bulan selama 6 bulan terakhir"
+          subtitle={
+            distancePeriod === "weekly"
+              ? "Total kilometer selama 8 minggu terakhir"
+              : "Total kilometer selama 6 bulan terakhir"
+          }
           icon={TrendingUp}
         >
+          <div className="mb-5 flex items-center justify-end">
+            <PeriodSelect
+              value={distancePeriod}
+              onChange={setDistancePeriod}
+              label="Periode perkembangan jarak lari"
+            />
+          </div>
+
           <DistanceChart data={chartData} />
 
           <p className="mt-3 text-xs text-slate-400">
-            Bulan berjalan menampilkan jarak yang sudah tercatat sampai hari
+            Periode berjalan menampilkan jarak yang sudah tercatat sampai hari
             ini.
           </p>
         </SectionCard>
@@ -1042,17 +1079,27 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {/* =============================================
-          GRAFIK MINGGUAN + KALENDER
-      ============================================= */}
+      {/* GRAFIK FREKUENSI + KALENDER */}
 
       <div className="grid gap-5 lg:grid-cols-2">
         <SectionCard
-          title="Frekuensi Latihan Mingguan"
-          subtitle="Perbandingan jumlah sesi selama 8 minggu terakhir"
+          title="Frekuensi Latihan"
+          subtitle={
+            frequencyPeriod === "weekly"
+              ? "Perbandingan jumlah sesi selama 8 minggu terakhir"
+              : "Perbandingan jumlah sesi selama 6 bulan terakhir"
+          }
           icon={Footprints}
         >
-          <WeeklyFrequencyChart data={weekly} />
+          <div className="mb-5 flex items-center justify-end">
+            <PeriodSelect
+              value={frequencyPeriod}
+              onChange={setFrequencyPeriod}
+              label="Periode frekuensi latihan"
+            />
+          </div>
+
+          <FrequencyChart data={frequencyData} period={frequencyPeriod} />
         </SectionCard>
 
         <SectionCard
@@ -1064,9 +1111,7 @@ export default function Dashboard() {
         </SectionCard>
       </div>
 
-      {/* =============================================
-          RIWAYAT AKTIVITAS TERBARU
-      ============================================= */}
+      {/* RIWAYAT AKTIVITAS TERBARU */}
 
       <SectionCard
         title="Aktivitas Terbaru"
@@ -1074,7 +1119,7 @@ export default function Dashboard() {
         icon={Activity}
       >
         {activities.length === 0 ? (
-          <EmptyState message="Belum ada aktivitas. Tambahkan aktivitas melalui halaman Rekomendasi." />
+          <EmptyState message="Belum ada aktivitas. Tambahkan aktivitas melalui halaman Tracking." />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[720px] text-left text-sm">
@@ -1092,6 +1137,7 @@ export default function Dashboard() {
               <tbody className="divide-y divide-slate-100">
                 {activities.slice(0, 5).map((activity) => {
                   const hr = number(activity.average_hr);
+
                   const rpe =
                     activity.rpe === null ? null : number(activity.rpe);
 
