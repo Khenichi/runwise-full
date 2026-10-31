@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -779,6 +779,21 @@ export default function RecommendationPage() {
   const [error, setError] = useState("");
   const [result, setResult] = useState<Result | null>(null);
 
+  const errorRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!error) return;
+
+    const frame = requestAnimationFrame(() => {
+      errorRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [error]);
+
   // ===================================================
   // FORM HANDLERS
   // ===================================================
@@ -1290,8 +1305,10 @@ export default function RecommendationPage() {
 
       {error && (
         <div
+          ref={errorRef}
           role="alert"
-          className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+          tabIndex={-1}
+          className="scroll-mt-24 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
         >
           <AlertCircle size={19} className="shrink-0" />
 
