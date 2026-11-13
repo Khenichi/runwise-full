@@ -395,13 +395,6 @@ export function predictCluster(features: Features): {
 // 7. RECOMMENDATION RULES
 // =========================================================
 
-/**
- * Aturan rekomendasi operasional.
- *
- * BUKAN hasil yang dipelajari langsung oleh K-Means.
- * Perlu divalidasi bersama coach.
- */
-
 const TARGET_MAX: Record<Goal, Record<0 | 1, number>> = {
   AEROBIC: {
     0: 3,
