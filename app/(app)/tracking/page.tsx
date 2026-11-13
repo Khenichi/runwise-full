@@ -569,15 +569,13 @@ export default function TrackingPage() {
 
       // Rekomendasi berlaku mulai Senin
       // setelah rekomendasi dibuat.
-      const start = addDays(startOfWeek(new Date(latest.created_at)), 7);
+      const start = addDays(startOfDay(new Date(latest.created_at)), 1);
 
       const today = new Date();
 
       const selectedWeek = requestedWeek
         ? startOfWeek(requestedWeek)
-        : startOfDay(today) >= start
-          ? startOfWeek(today)
-          : start;
+        : startOfWeek(startOfDay(today) >= start ? today : start);
 
       const end = addDays(selectedWeek, 7);
 
@@ -627,8 +625,8 @@ export default function TrackingPage() {
     if (!weekStart || loading) return;
 
     const next = addDays(weekStart, direction * 7);
-
-    if (effectiveStart && next < effectiveStart) {
+   
+    if (effectiveStart && next < startOfWeek(effectiveStart)) {
       return;
     }
 
@@ -680,6 +678,11 @@ export default function TrackingPage() {
             completedBy,
           };
         })
+        .filter(
+          (session) =>
+            effectiveStart !== null &&
+            startOfDay(session.date) >= effectiveStart,
+        )
     : [];
 
   const completedSessions = sessions.filter(
@@ -805,17 +808,17 @@ export default function TrackingPage() {
         );
       }
 
-      if (date < effectiveStart) {
-        throw new Error(`Tracking dimulai ${formatDate(effectiveStart)}.`);
-      }
+      // if (date < effectiveStart) {
+      //   throw new Error(`Tracking dimulai ${formatDate(effectiveStart)}.`);
+      // }
 
-      const end = addDays(weekStart, 7);
+      // const end = addDays(weekStart, 7);
 
-      if (date < weekStart || date >= end) {
-        throw new Error(
-          "Tanggal aktual harus berada dalam minggu yang sedang ditampilkan.",
-        );
-      }
+      // if (date < weekStart || date >= end) {
+      //   throw new Error(
+      //     "Tanggal aktual harus berada dalam minggu yang sedang ditampilkan.",
+      //   );
+      // }
 
       if (
         !form.distance ||
@@ -947,8 +950,8 @@ export default function TrackingPage() {
 
       setShowForm(false);
       setForm(makeEmptyForm());
-
-      await reload(weekStart);
+      
+      await reload(startOfWeek(date));
 
       setNotice(
         linkedPlannedDate
@@ -1220,13 +1223,13 @@ export default function TrackingPage() {
             </p>
           </div>
 
-          {started && isCurrentWeek && (
+          {isCurrentWeek && (
             <button
               type="button"
               onClick={() =>
                 openActivityForm(
                   today,
-                  todaySession && !todaySession.completedBy
+                  started && todaySession && !todaySession.completedBy
                     ? todaySession.dateKey
                     : "",
                 )
@@ -1265,7 +1268,7 @@ export default function TrackingPage() {
                 loading ||
                 !weekStart ||
                 !effectiveStart ||
-                addDays(weekStart, -7) < effectiveStart
+                addDays(weekStart, -7) < startOfWeek(effectiveStart)
               }
               onClick={() => changeWeek(-1)}
               className="rounded-lg border border-slate-200 p-2 text-slate-600 disabled:opacity-30"
@@ -1291,8 +1294,11 @@ export default function TrackingPage() {
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
           {Array.from({ length: 7 }, (_, index) => {
             const date = addDays(weekStart || today, index);
-
-            const scheduled = plan.find((day) => day.dayIndex === index);
+            
+            const scheduled =
+              effectiveStart && startOfDay(date) >= effectiveStart
+                ? plan.find((day) => day.dayIndex === index)
+                : undefined;
 
             const session = sessions.find(
               (item) => item.dateKey === dateKey(date),
@@ -1308,8 +1314,7 @@ export default function TrackingPage() {
 
             const future = startOfDay(date) > startOfDay(today);
 
-            const canRecord =
-              !future && effectiveStart !== null && date >= effectiveStart;
+            const canRecord =!future;
 
             const isToday = sameDate(date, today);
 
@@ -1423,7 +1428,6 @@ export default function TrackingPage() {
 
           <button
             type="button"
-            disabled={!started || !isCurrentWeek}
             onClick={() => openActivityForm(today)}
             className="flex shrink-0 items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700 disabled:opacity-50"
           >
