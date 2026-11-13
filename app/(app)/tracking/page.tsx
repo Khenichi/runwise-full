@@ -500,7 +500,8 @@ export default function TrackingPage() {
         .limit(1000);
       if (recError) throw recError;
 
-      const allRecommendations = (recommendationData || []) as Recommendation[];
+      const allRecommendations = (recommendationData ??
+        []) as unknown as Recommendation[];
       const latest = allRecommendations[0] || null;
       const latestStart = latest ? recommendationStart(latest) : null;
       // Setelah membuat rekomendasi pada Minggu, tampilkan minggu depan
@@ -540,8 +541,10 @@ export default function TrackingPage() {
 
       setRec(latest);
       setRecommendations(allRecommendations);
-      setActivities((actualResult.data || []) as RunningActivity[]);
-      setLinkedActivities((plannedResult.data || []) as RunningActivity[]);
+      setActivities((actualResult.data ?? []) as unknown as RunningActivity[]);
+      setLinkedActivities(
+        (plannedResult.data ?? []) as unknown as RunningActivity[],
+      );
       setWeekStart(selectedWeek);
       setNow(today);
     } catch (err) {
