@@ -1,5 +1,4 @@
 "use client";
-
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -21,16 +20,13 @@ import {
   Target,
   X,
 } from "lucide-react";
-
 import PageHeader from "@/components/PageHeader";
 import { supabase } from "@/lib/supabase";
 import type { Goal, PlanDay } from "@/lib/runwise-engine";
 import { ageOnDate } from "@/lib/hr-preprocessing";
-
-// =====================================================
-// TYPES
-// =====================================================
-
+//  =====================================================
+//  TYPES
+//  =====================================================
 type Recommendation = {
   recommendation_id: string;
   recommended_frequency_per_week: number;
@@ -39,7 +35,6 @@ type Recommendation = {
   recommendation_reason: string | null;
   created_at: string;
 };
-
 type RunningActivity = {
   activity_id: string;
   start_time: string;
@@ -52,7 +47,6 @@ type RunningActivity = {
   recommendation_id: string | null;
   planned_date: string | null;
 };
-
 type ActivityForm = {
   startTime: string;
   distance: string;
@@ -62,18 +56,14 @@ type ActivityForm = {
   rpe: number;
   plannedDate: string;
 };
-
 type PlannedSession = {
   date: Date;
   dateKey: string;
   plan: PlanDay;
+  recommendationId: string;
   completedBy: RunningActivity | null;
 };
-
-const DAYS = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
-
 const SHORT_DAYS = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
-
 const TRAINING_TYPES: Record<string, string> = {
   EASY: "Easy Run",
   LONG_EASY: "Long Easy",
@@ -82,36 +72,51 @@ const TRAINING_TYPES: Record<string, string> = {
   RECOVERY: "Recovery Run",
   REST: "Istirahat",
 };
-
 const GOAL_NAMES: Record<string, string> = {
   AEROBIC: "Aerobic Base",
   TEMPO: "Tempo / Threshold",
   INTERVAL: "Interval / Speed",
   RECOVERY: "Recovery / Easy",
 };
-
-// =====================================================
-// DATE HELPERS
-// =====================================================
-
+//  =====================================================
+//  DATE HELPERS
+//  =====================================================
 function startOfDay(date: Date): Date {
   const result = new Date(date);
   result.setHours(0, 0, 0, 0);
   return result;
 }
-
 function startOfWeek(date: Date): Date {
   const result = startOfDay(date);
   result.setDate(result.getDate() - ((result.getDay() + 6) % 7));
   return result;
 }
-
 function addDays(date: Date, days: number): Date {
   const result = new Date(date);
   result.setDate(result.getDate() + days);
   return result;
 }
 
+// Satu aturan untuk Recommendation dan Tracking: aktif mulai besok (tanggal lokal).
+function recommendationStart(rec: Recommendation): Date {
+  return addDays(startOfDay(new Date(rec.created_at)), 1);
+}
+
+// Pilih rencana yang sudah berlaku pada tanggal kalender yang dimaksud.
+// Jika ada dua rekomendasi dibuat pada hari yang sama, gunakan yang terbaru.
+function recommendationOn(
+  date: Date,
+  recommendations: Recommendation[],
+): Recommendation | null {
+  const day = startOfDay(date);
+  return (
+    recommendations.find((item) => recommendationStart(item) <= day) || null
+  );
+}
+
+function planDays(rec: Recommendation | null | undefined): PlanDay[] {
+  return rec && Array.isArray(rec.training_plan) ? rec.training_plan : [];
+}
 function sameDate(a: Date, b: Date): boolean {
   return (
     a.getFullYear() === b.getFullYear() &&
@@ -119,27 +124,22 @@ function sameDate(a: Date, b: Date): boolean {
     a.getDate() === b.getDate()
   );
 }
-
 function dateKey(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
-
   return (
     `${date.getFullYear()}-` +
     `${pad(date.getMonth() + 1)}-` +
     `${pad(date.getDate())}`
   );
 }
-
 function toLocalInput(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
-
   return (
     `${dateKey(date)}T` +
     `${pad(date.getHours())}:` +
     `${pad(date.getMinutes())}`
   );
 }
-
 function formatDate(date: Date): string {
   return date.toLocaleDateString("id-ID", {
     day: "numeric",
@@ -147,7 +147,6 @@ function formatDate(date: Date): string {
     year: "numeric",
   });
 }
-
 function formatLongDate(date: Date): string {
   return date.toLocaleDateString("id-ID", {
     weekday: "long",
@@ -156,14 +155,12 @@ function formatLongDate(date: Date): string {
     year: "numeric",
   });
 }
-
 function formatTime(date: Date): string {
   return date.toLocaleTimeString("id-ID", {
     hour: "2-digit",
     minute: "2-digit",
   });
 }
-
 function formatPace(distance: number, duration: number): string {
   if (
     !Number.isFinite(distance) ||
@@ -173,14 +170,11 @@ function formatPace(distance: number, duration: number): string {
   ) {
     return "—";
   }
-
   const seconds = Math.round((duration / distance) * 60);
-
   return (
     `${Math.floor(seconds / 60)}:` + `${String(seconds % 60).padStart(2, "0")}`
   );
 }
-
 function makeEmptyForm(date = new Date(), plannedDate = ""): ActivityForm {
   return {
     startTime: toLocalInput(date),
@@ -192,7 +186,6 @@ function makeEmptyForm(date = new Date(), plannedDate = ""): ActivityForm {
     plannedDate,
   };
 }
-
 function rpeLabel(rpe: number): string {
   if (rpe <= 2) return "Sangat ringan";
   if (rpe <= 4) return "Ringan";
@@ -200,11 +193,9 @@ function rpeLabel(rpe: number): string {
   if (rpe <= 8) return "Berat";
   return "Sangat berat";
 }
-
-// =====================================================
-// ACTIVITY MODAL
-// =====================================================
-
+//  =====================================================
+//  ACTIVITY MODAL
+//  =====================================================
 function ActivityModal({
   form,
   setForm,
@@ -225,26 +216,21 @@ function ActivityModal({
   useEffect(() => {
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-
     return () => {
       document.body.style.overflow = previous;
     };
   }, []);
-
   const inputClass =
     "mt-2 h-11 w-full rounded-xl border border-slate-200 " +
     "bg-white px-3 text-sm text-slate-800 outline-none " +
     "focus:border-emerald-500";
-
   const update = (field: keyof ActivityForm, value: string | number) => {
     setForm({
       ...form,
       [field]: value,
     });
   };
-
   const pace = formatPace(Number(form.distance), Number(form.duration));
-
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 sm:items-center sm:p-5">
       <button
@@ -255,7 +241,6 @@ function ActivityModal({
           if (!saving) onClose();
         }}
       />
-
       <form
         role="dialog"
         aria-modal="true"
@@ -272,7 +257,6 @@ function ActivityModal({
               Isi hasil latihan yang benar-benar dilakukan.
             </p>
           </div>
-
           <button
             type="button"
             disabled={saving}
@@ -282,7 +266,6 @@ function ActivityModal({
             <X size={20} />
           </button>
         </div>
-
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-5">
           {error && (
             <div
@@ -293,26 +276,20 @@ function ActivityModal({
               {error}
             </div>
           )}
-
-          {/* LINK TO PLANNED SESSION */}
-
           <div className="rounded-xl border border-emerald-100 bg-emerald-50 p-4">
             <label className="block text-sm font-semibold text-slate-900">
               Aktivitas ini untuk jadwal apa?
             </label>
-
             <p className="mt-1 text-xs leading-relaxed text-slate-600">
               Pilih jadwal yang ingin diselesaikan. Jika kamu berlari di luar
               rencana, pilih aktivitas tambahan.
             </p>
-
             <select
               value={form.plannedDate}
               onChange={(event) => update("plannedDate", event.target.value)}
               className="mt-3 h-11 w-full rounded-xl border border-emerald-200 bg-white px-3 text-sm text-slate-800 outline-none"
             >
               <option value="">Aktivitas tambahan / bebas</option>
-
               {pendingSessions.map((session) => (
                 <option key={session.dateKey} value={session.dateKey}>
                   {formatDate(session.date)} —{" "}
@@ -320,7 +297,6 @@ function ActivityModal({
                 </option>
               ))}
             </select>
-
             {form.plannedDate && (
               <p className="mt-3 flex items-start gap-2 text-xs leading-relaxed text-emerald-800">
                 <Info size={15} className="shrink-0" />
@@ -329,9 +305,6 @@ function ActivityModal({
               </p>
             )}
           </div>
-
-          {/* ACTUAL DATA */}
-
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block sm:col-span-2">
               <span className="text-xs font-semibold text-slate-600">
@@ -345,7 +318,6 @@ function ActivityModal({
                 className={inputClass}
               />
             </label>
-
             <label className="block">
               <span className="text-xs font-semibold text-slate-600">
                 Jarak (km)
@@ -361,7 +333,6 @@ function ActivityModal({
                 className={inputClass}
               />
             </label>
-
             <label className="block">
               <span className="text-xs font-semibold text-slate-600">
                 Durasi (menit)
@@ -377,7 +348,6 @@ function ActivityModal({
                 className={inputClass}
               />
             </label>
-
             <label className="block">
               <span className="text-xs font-semibold text-slate-600">
                 Average HR (bpm)
@@ -394,7 +364,6 @@ function ActivityModal({
                 className={inputClass}
               />
             </label>
-
             <label className="block">
               <span className="text-xs font-semibold text-slate-600">
                 Maximum HR (bpm)
@@ -412,9 +381,6 @@ function ActivityModal({
               />
             </label>
           </div>
-
-          {/* RPE */}
-
           <div className="rounded-xl bg-slate-50 p-4">
             <div className="mb-4 flex items-center justify-between">
               <div>
@@ -425,12 +391,10 @@ function ActivityModal({
                   Seberapa berat latihan terasa?
                 </p>
               </div>
-
               <span className="rounded-lg bg-white px-3 py-2 text-sm font-bold text-emerald-700">
                 {form.rpe}/10
               </span>
             </div>
-
             <input
               type="range"
               min={1}
@@ -440,24 +404,20 @@ function ActivityModal({
               onChange={(event) => update("rpe", Number(event.target.value))}
               className="w-full accent-emerald-600"
             />
-
             <p className="mt-2 text-center text-xs text-slate-500">
               {rpeLabel(form.rpe)}
             </p>
           </div>
-
           <div className="flex items-center justify-between rounded-xl bg-emerald-50 p-4">
             <span className="flex items-center gap-2 text-sm font-medium text-emerald-800">
               <Gauge size={17} />
               Pace Otomatis
             </span>
-
             <span className="font-bold text-emerald-800">
               {pace === "—" ? pace : `${pace} /km`}
             </span>
           </div>
         </div>
-
         <div
           className="flex shrink-0 gap-3 border-t border-slate-100 bg-white px-5 pt-4"
           style={{
@@ -472,7 +432,6 @@ function ActivityModal({
           >
             Batal
           </button>
-
           <button
             type="submit"
             disabled={saving}
@@ -495,309 +454,238 @@ function ActivityModal({
     </div>
   );
 }
-
-// =====================================================
-// MAIN PAGE
-// =====================================================
-
+//  =====================================================
+//  MAIN PAGE
+//  =====================================================
 export default function TrackingPage() {
   const router = useRouter();
-
   const [rec, setRec] = useState<Recommendation | null>(null);
-
+  const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
+  // Hanya aktivitas aktual pada rentang Senin–Minggu yang ditampilkan.
   const [activities, setActivities] = useState<RunningActivity[]>([]);
-
+  // Aktivitas penyelesaian jadwal bisa dilakukan di minggu lain.
+  const [linkedActivities, setLinkedActivities] = useState<RunningActivity[]>(
+    [],
+  );
   const [weekStart, setWeekStart] = useState<Date | null>(null);
-
-  const [effectiveStart, setEffectiveStart] = useState<Date | null>(null);
-
   const [now, setNow] = useState<Date | null>(null);
-
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [formError, setFormError] = useState("");
-
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<ActivityForm>(makeEmptyForm());
-
-  // ===================================================
-  // LOAD DATA
-  // ===================================================
-
   const reload = useCallback(async (requestedWeek?: Date) => {
     setLoading(true);
     setError("");
 
     try {
       const { data: auth, error: authError } = await supabase.auth.getUser();
-
       if (authError || !auth.user) {
         throw new Error("Silakan login kembali.");
       }
-
       const userId = auth.user.id;
-
-      const { data: recommendation, error: recError } = await supabase
+      const today = new Date();
+      // Seluruh riwayat rekomendasi diperlukan agar pergantian pertengahan minggu
+      // tidak menimpa jadwal Senin–Rabu yang berasal dari rekomendasi sebelumnya.
+      const { data: recommendationData, error: recError } = await supabase
         .from("recommendation")
         .select(
-          "recommendation_id," +
-            "recommended_frequency_per_week," +
-            "training_goal,training_plan," +
-            "recommendation_reason,created_at",
+          "recommendation_id,recommended_frequency_per_week," +
+            "training_goal,training_plan,recommendation_reason,created_at",
         )
         .eq("user_id", userId)
-        .order("created_at", {
-          ascending: false,
-        })
-        .limit(1)
-        .maybeSingle();
-
+        .order("created_at", { ascending: false })
+        .limit(1000);
       if (recError) throw recError;
 
-      if (!recommendation) {
-        setRec(null);
-        setActivities([]);
-        setWeekStart(null);
-        setEffectiveStart(null);
-        return;
-      }
-
-      const latest = recommendation as unknown as Recommendation;
-
-      // Rekomendasi berlaku mulai Senin
-      // setelah rekomendasi dibuat.
-      const start = addDays(startOfDay(new Date(latest.created_at)), 1);
-
-      const today = new Date();
-
-      const selectedWeek = requestedWeek
-        ? startOfWeek(requestedWeek)
-        : startOfWeek(startOfDay(today) >= start ? today : start);
-
+      const allRecommendations = (recommendationData || []) as Recommendation[];
+      const latest = allRecommendations[0] || null;
+      const latestStart = latest ? recommendationStart(latest) : null;
+      // Setelah membuat rekomendasi pada Minggu, tampilkan minggu depan
+      // jika rekomendasi barunya baru berlaku Senin.
+      const defaultDate =
+        latestStart && latestStart > today ? latestStart : today;
+      const selectedWeek = startOfWeek(requestedWeek || defaultDate);
       const end = addDays(selectedWeek, 7);
 
-      const { data: activityData, error: activityError } = await supabase
-        .from("running_activity")
-        .select(
-          "activity_id,start_time," +
-            "distance_km,duration_min," +
-            "pace_min_per_km,average_hr," +
-            "peak_hr,rpe," +
-            "recommendation_id,planned_date",
-        )
-        .eq("user_id", userId)
-        .gte("start_time", selectedWeek.toISOString())
-        .lt("start_time", end.toISOString())
-        .order("start_time", {
-          ascending: true,
-        });
-
-      if (activityError) {
-        throw activityError;
-      }
+      // Pisahkan tanggal aktual dari tanggal jadwal. Perbedaan ini penting:
+      // aktivitas Kamis dapat menyelesaikan jadwal Rabu.
+      const [actualResult, plannedResult] = await Promise.all([
+        supabase
+          .from("running_activity")
+          .select(
+            "activity_id,start_time,distance_km,duration_min," +
+              "pace_min_per_km,average_hr,peak_hr,rpe,recommendation_id,planned_date",
+          )
+          .eq("user_id", userId)
+          .gte("start_time", selectedWeek.toISOString())
+          .lt("start_time", end.toISOString())
+          .order("start_time", { ascending: true })
+          .limit(1000),
+        supabase
+          .from("running_activity")
+          .select(
+            "activity_id,start_time,distance_km,duration_min," +
+              "pace_min_per_km,average_hr,peak_hr,rpe,recommendation_id,planned_date",
+          )
+          .eq("user_id", userId)
+          .gte("planned_date", dateKey(selectedWeek))
+          .lt("planned_date", dateKey(end))
+          .limit(1000),
+      ]);
+      if (actualResult.error) throw actualResult.error;
+      if (plannedResult.error) throw plannedResult.error;
 
       setRec(latest);
-      setActivities((activityData || []) as unknown as RunningActivity[]);
+      setRecommendations(allRecommendations);
+      setActivities((actualResult.data || []) as RunningActivity[]);
+      setLinkedActivities((plannedResult.data || []) as RunningActivity[]);
       setWeekStart(selectedWeek);
-      setEffectiveStart(start);
       setNow(today);
     } catch (err) {
       console.error(err);
-
       setError(err instanceof Error ? err.message : "Gagal memuat tracking.");
     } finally {
       setLoading(false);
     }
   }, []);
-
   useEffect(() => {
     void reload();
   }, [reload]);
-
-  // ===================================================
-  // WEEK NAVIGATION
-  // ===================================================
-
   function changeWeek(direction: number) {
     if (!weekStart || loading) return;
-
     const next = addDays(weekStart, direction * 7);
-   
-    if (effectiveStart && next < startOfWeek(effectiveStart)) {
-      return;
-    }
-
-    if (next > startOfWeek(new Date())) {
-      return;
-    }
-
+    // Bisa melihat minggu lampau dan satu minggu depan untuk preview jadwal.
+    if (next > addDays(startOfWeek(new Date()), 7)) return;
     void reload(next);
   }
-
-  // ===================================================
-  // COMPUTED DATA
-  // ===================================================
-
   const today = now || new Date();
-
-  const plan = Array.isArray(rec?.training_plan) ? rec.training_plan : [];
-
-  const target = Math.max(0, Number(rec?.recommended_frequency_per_week || 0));
-
   const weekEnd = weekStart ? addDays(weekStart, 6) : null;
-
   const isCurrentWeek =
     weekStart !== null && sameDate(weekStart, startOfWeek(today));
 
-  const started =
-    effectiveStart !== null && startOfDay(today) >= effectiveStart;
+  const todaysRecommendation = recommendationOn(today, recommendations);
+  const todayIndex = (today.getDay() + 6) % 7;
+  const todayPlan = planDays(todaysRecommendation).find(
+    (day) => day.dayIndex === todayIndex,
+  );
 
-  // Build planned sessions for displayed week.
+  // Rekomendasi yang berlaku dipilih per tanggal, bukan satu ID untuk
+  // seluruh minggu. Dengan demikian perubahan rekomendasi pada Rabu tidak
+  // mengubah progres Senin–Rabu.
   const sessions: PlannedSession[] = weekStart
-    ? plan
-        .filter((day) => day.type !== "REST")
-        .map((day) => {
-          const date = addDays(weekStart, day.dayIndex);
-
-          const key = dateKey(date);
-
-          const completedBy =
-            activities.find(
-              (activity) =>
-                activity.recommendation_id === rec?.recommendation_id &&
-                activity.planned_date === key,
-            ) || null;
-
-          return {
-            date,
-            dateKey: key,
-            plan: day,
-            completedBy,
-          };
-        })
-        .filter(
-          (session) =>
-            effectiveStart !== null &&
-            startOfDay(session.date) >= effectiveStart,
-        )
+    ? Array.from({ length: 7 }, (_, dayIndex) => {
+        const date = addDays(weekStart, dayIndex);
+        const applicable = recommendationOn(date, recommendations);
+        const planDay = planDays(applicable).find(
+          (day) => day.dayIndex === dayIndex && day.type !== "REST",
+        );
+        if (!applicable || !planDay) return null;
+        const key = dateKey(date);
+        const completedBy =
+          linkedActivities.find(
+            (activity) =>
+              activity.recommendation_id === applicable.recommendation_id &&
+              activity.planned_date === key,
+          ) || null;
+        return {
+          date,
+          dateKey: key,
+          plan: planDay,
+          recommendationId: applicable.recommendation_id,
+          completedBy,
+        };
+      }).filter((item): item is PlannedSession => item !== null)
     : [];
 
-  const completedSessions = sessions.filter(
-    (session) => session.completedBy,
+  const completedSessions = sessions.filter((session) =>
+    Boolean(session.completedBy),
   ).length;
-
+  // Jadwal di akhir minggu juga bisa diselesaikan lebih awal
+  // jika latihan aktual dimajukan (reschedule).
   const pendingSessions = sessions.filter((session) => !session.completedBy);
-
   const totalActivities = activities.length;
-
+  // Aktivitas yang dihubungkan ke rekomendasi lama tetap disebut sesuai rencana.
   const additionalActivities = activities.filter(
-    (activity) =>
-      activity.recommendation_id !== rec?.recommendation_id ||
-      !activity.planned_date,
+    (activity) => !activity.recommendation_id || !activity.planned_date,
   ).length;
-
-  const completion =
-    sessions.length > 0
-      ? Math.round((completedSessions / sessions.length) * 100)
-      : 0;
-
+  const completion = sessions.length
+    ? Math.round((completedSessions / sessions.length) * 100)
+    : 0;
   const totalDistance = activities.reduce(
     (sum, activity) => sum + Number(activity.distance_km || 0),
     0,
   );
-
   const totalDuration = activities.reduce(
     (sum, activity) => sum + Number(activity.duration_min || 0),
     0,
   );
-
   const activeDays = new Set(
     activities.map((activity) => dateKey(new Date(activity.start_time))),
   ).size;
-
   const todayActivities = activities.filter((activity) =>
     sameDate(new Date(activity.start_time), today),
   );
-
-  const todayIndex = (today.getDay() + 6) % 7;
-
-  const todayPlan = plan.find((day) => day.dayIndex === todayIndex);
-
   const todaySession = sessions.find((session) =>
     sameDate(session.date, today),
   );
-
-  // ===================================================
-  // OPEN FORM
-  // ===================================================
-
+  const goalForWeek = weekEnd
+    ? recommendationOn(weekEnd, recommendations)
+    : null;
+  const recommendedGoals = new Set(
+    Array.from({ length: 7 }, (_, index) =>
+      weekStart
+        ? recommendationOn(addDays(weekStart, index), recommendations)
+            ?.training_goal
+        : null,
+    ).filter(Boolean),
+  );
+  const goalLabel =
+    recommendedGoals.size > 1
+      ? "Beberapa fokus latihan"
+      : goalForWeek?.training_goal
+        ? GOAL_NAMES[goalForWeek.training_goal] || goalForWeek.training_goal
+        : "Belum ada jadwal aktif";
+  const upcomingStart = rec ? recommendationStart(rec) : null;
   function openActivityForm(date?: Date, plannedDate = "") {
     const current = new Date();
-
     let selected = current;
-
     if (date && !sameDate(date, current)) {
       selected = new Date(date);
       selected.setHours(12, 0, 0, 0);
     }
-
     setForm(makeEmptyForm(selected, plannedDate));
-
     setFormError("");
     setNotice("");
     setShowForm(true);
   }
-
   function closeForm() {
     if (saving) return;
-
     setShowForm(false);
     setFormError("");
     setForm(makeEmptyForm());
   }
-
-  // ===================================================
-  // SAVE ACTUAL ACTIVITY
-  // ===================================================
-
   async function save(event: FormEvent) {
     event.preventDefault();
-
     if (saving) return;
-
     setSaving(true);
     setFormError("");
-
     try {
-      if (!rec || !weekStart || !effectiveStart) {
-        throw new Error("Belum ada rekomendasi aktif.");
+      if (!weekStart) {
+        throw new Error("Minggu tracking belum siap.");
       }
-
       const { data: auth, error: authError } = await supabase.auth.getUser();
-
       if (authError || !auth.user) {
         throw new Error("Silakan login kembali.");
       }
-
       const userId = auth.user.id;
-
       const date = new Date(form.startTime);
-
       const distance = Number(form.distance);
-
       const duration = Number(form.duration);
-
       const average = Number(form.averageHr);
-
       const peak = Number(form.peakHr);
-
-      // -------------------------------
-      // VALIDATION
-      // -------------------------------
-
       if (
         !form.startTime ||
         Number.isNaN(date.getTime()) ||
@@ -807,19 +695,6 @@ export default function TrackingPage() {
           "Tanggal aktivitas tidak valid atau berada di masa depan.",
         );
       }
-
-      // if (date < effectiveStart) {
-      //   throw new Error(`Tracking dimulai ${formatDate(effectiveStart)}.`);
-      // }
-
-      // const end = addDays(weekStart, 7);
-
-      // if (date < weekStart || date >= end) {
-      //   throw new Error(
-      //     "Tanggal aktual harus berada dalam minggu yang sedang ditampilkan.",
-      //   );
-      // }
-
       if (
         !form.distance ||
         !form.duration ||
@@ -830,7 +705,6 @@ export default function TrackingPage() {
       ) {
         throw new Error("Jarak dan durasi harus lebih dari 0.");
       }
-
       if (
         !form.averageHr ||
         !form.peakHr ||
@@ -843,116 +717,98 @@ export default function TrackingPage() {
       ) {
         throw new Error("Data detak jantung tidak valid.");
       }
-
       if (!Number.isInteger(form.rpe) || form.rpe < 1 || form.rpe > 10) {
         throw new Error("RPE harus antara 1–10.");
       }
-
-      // -------------------------------
-      // VALIDATE PLANNED SESSION
-      // -------------------------------
-
       let linkedRecommendationId: string | null = null;
-
       let linkedPlannedDate: string | null = null;
-
       if (form.plannedDate) {
         const selectedSession = pendingSessions.find(
           (session) => session.dateKey === form.plannedDate,
         );
-
         if (!selectedSession) {
           throw new Error(
             "Jadwal yang dipilih sudah selesai atau tidak tersedia.",
           );
         }
-
-        linkedRecommendationId = rec.recommendation_id;
-
+        const selectedRecommendation = recommendations.find(
+          (item) => item.recommendation_id === selectedSession.recommendationId,
+        );
+        if (!selectedRecommendation) {
+          throw new Error("Rekomendasi untuk jadwal ini tidak ditemukan.");
+        }
+        if (startOfDay(date) < recommendationStart(selectedRecommendation)) {
+          throw new Error(
+            "Aktivitas sebelum rekomendasi berlaku tidak dapat menyelesaikan jadwal tersebut. Pilih aktivitas tambahan.",
+          );
+        }
+        // Jangan menandai satu jadwal selesai dua kali dari dua tab/device.
+        const { data: alreadyCompleted, error: completedError } = await supabase
+          .from("running_activity")
+          .select("activity_id")
+          .eq("user_id", userId)
+          .eq("recommendation_id", selectedSession.recommendationId)
+          .eq("planned_date", selectedSession.dateKey)
+          .limit(1);
+        if (completedError) throw completedError;
+        if (alreadyCompleted?.length) {
+          throw new Error("Jadwal tersebut sudah selesai. Muat ulang halaman.");
+        }
+        linkedRecommendationId = selectedSession.recommendationId;
         linkedPlannedDate = selectedSession.dateKey;
       }
-
-      // -------------------------------
-      // DUPLICATE TIMESTAMP
-      // -------------------------------
-
       const { data: duplicate, error: duplicateError } = await supabase
         .from("running_activity")
         .select("activity_id")
         .eq("user_id", userId)
         .eq("start_time", date.toISOString())
         .limit(1);
-
       if (duplicateError) {
         throw duplicateError;
       }
-
       if (duplicate?.length) {
         throw new Error("Aktivitas pada waktu tersebut sudah tercatat.");
       }
-
-      // -------------------------------
-      // PROFILE AGE
-      // -------------------------------
-
       const { data: profile, error: profileError } = await supabase
         .from("users")
         .select("birth_date")
         .eq("user_id", userId)
         .single();
-
       if (profileError || !profile?.birth_date) {
         throw new Error("Tanggal lahir tidak ditemukan pada profil.");
       }
-
       const age = ageOnDate(profile.birth_date, date.toISOString());
-
       if (!Number.isInteger(age) || age < 18 || age > 90) {
         throw new Error("Usia tidak valid untuk prototipe.");
       }
-
-      // -------------------------------
-      // INSERT ACTUAL ACTIVITY
-      // -------------------------------
-
       const { error: insertError } = await supabase
         .from("running_activity")
         .insert({
           user_id: userId,
-
           start_time: date.toISOString(),
-
           distance_km: distance,
           duration_min: duration,
-
           pace_min_per_km: Number((duration / distance).toFixed(4)),
-
           average_hr: average,
           peak_hr: peak,
           rpe: form.rpe,
           age_years: age,
-
-          // Nullable for additional activity.
           recommendation_id: linkedRecommendationId,
-
           planned_date: linkedPlannedDate,
         });
-
       if (insertError) {
         if (insertError.code === "23505") {
           throw new Error(
             "Aktivitas atau jadwal ini sudah tercatat. Muat ulang halaman.",
           );
         }
-
         throw insertError;
       }
-
       setShowForm(false);
       setForm(makeEmptyForm());
-      
+      // Buka minggu dari tanggal aktual. Status penyelesaian jadwal pada
+      // minggu lain tetap akan ditemukan melalui planned_date saat dibuka.
       await reload(startOfWeek(date));
-
       setNotice(
         linkedPlannedDate
           ? "Hasil latihan berhasil disimpan dan jadwal ditandai selesai."
@@ -960,7 +816,6 @@ export default function TrackingPage() {
       );
     } catch (err) {
       console.error(err);
-
       setFormError(
         err instanceof Error ? err.message : "Gagal menyimpan aktivitas.",
       );
@@ -968,11 +823,6 @@ export default function TrackingPage() {
       setSaving(false);
     }
   }
-
-  // ===================================================
-  // LOADING
-  // ===================================================
-
   if (loading && !rec) {
     return (
       <div className="mx-auto max-w-6xl space-y-5">
@@ -980,41 +830,30 @@ export default function TrackingPage() {
           title="Tracking Latihan"
           description="Pantau jadwal dan hasil latihanmu."
         />
-
         <div className="flex min-h-72 items-center justify-center rounded-2xl border border-slate-200 bg-white">
           <Loader2 size={22} className="animate-spin text-emerald-600" />
         </div>
       </div>
     );
   }
-
-  // ===================================================
-  // EMPTY STATE
-  // ===================================================
-
   if (!rec) {
     return (
       <div className="mx-auto max-w-6xl space-y-5">
         <PageHeader title="Tracking Latihan" />
-
         {error && (
           <p className="rounded-xl bg-red-50 p-4 text-sm text-red-700">
             {error}
           </p>
         )}
-
         <div className="flex min-h-80 flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-8 text-center">
           <CalendarDays size={36} className="text-emerald-600" />
-
           <h2 className="mt-5 text-lg font-bold text-slate-900">
             Belum Ada Rencana Latihan
           </h2>
-
           <p className="mt-2 max-w-sm text-sm text-slate-500">
             Buat rekomendasi terlebih dahulu untuk memulai tracking latihan
             mingguan.
           </p>
-
           <button
             type="button"
             onClick={() => router.push("/recommendation")}
@@ -1027,18 +866,12 @@ export default function TrackingPage() {
       </div>
     );
   }
-
-  // ===================================================
-  // RENDER
-  // ===================================================
-
   return (
     <div className="mx-auto max-w-6xl space-y-5 pb-12">
       <PageHeader
         title="Tracking Latihan"
         description="Pantau jadwal, catat hasil aktual, dan lihat perkembangan latihanmu."
       />
-
       {error && (
         <div
           role="alert"
@@ -1048,7 +881,6 @@ export default function TrackingPage() {
           {error}
         </div>
       )}
-
       {notice && (
         <div
           role="status"
@@ -1058,67 +890,52 @@ export default function TrackingPage() {
           {notice}
         </div>
       )}
-
-      {/* ==========================================
-          WEEKLY PROGRESS
-      ========================================== */}
-
       <section className="rounded-2xl bg-slate-900 p-6 text-white sm:p-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <span className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
             Weekly Progress
           </span>
-
           <span className="text-xs text-slate-300">
             {weekStart && weekEnd
               ? `${formatDate(weekStart)} – ${formatDate(weekEnd)}`
               : "—"}
           </span>
         </div>
-
         <div className="mt-6 flex flex-wrap items-end justify-between gap-5">
           <div>
             <p className="text-sm text-slate-300">Jadwal Latihan Selesai</p>
-
             <div className="mt-2 flex items-baseline gap-2">
               <span className="text-5xl font-bold tabular-nums">
                 {completedSessions}
               </span>
-
               <span className="text-lg text-slate-300">
-                / {sessions.length || target} sesi
+                / {sessions.length} sesi
               </span>
             </div>
-
             <p className="mt-3 text-sm text-slate-300">
-              {!started
-                ? `Mulai ${formatDate(effectiveStart || today)}`
-                : pendingSessions.length > 0
-                  ? `${pendingSessions.length} jadwal belum selesai.`
-                  : "Semua jadwal latihan selesai!"}
+              {sessions.length === 0
+                ? upcomingStart && upcomingStart > today
+                  ? `Rekomendasi terbaru mulai ${formatDate(upcomingStart)}.`
+                  : "Tidak ada sesi terjadwal pada minggu ini."
+                : completedSessions === sessions.length
+                  ? "Semua jadwal minggu ini selesai!"
+                  : `${sessions.length - completedSessions} jadwal minggu ini belum selesai.`}
             </p>
           </div>
-
           <div className="flex flex-wrap gap-2">
             <span className="rounded-lg bg-white/10 px-3 py-2 text-xs text-slate-200">
-              {rec.training_goal
-                ? GOAL_NAMES[rec.training_goal] || rec.training_goal
-                : "Latihan Mingguan"}
+              {goalLabel}
             </span>
-
             <span className="rounded-lg bg-white/10 px-3 py-2 text-xs text-slate-200">
-              {totalActivities} aktivitas aktual
+              {totalActivities} sesi lari tercatat minggu ini
             </span>
           </div>
         </div>
-
         <div className="mt-7">
           <div className="mb-2 flex justify-between text-xs">
             <span className="text-slate-300">Penyelesaian Jadwal</span>
-
             <span className="font-semibold">{completion}%</span>
           </div>
-
           <div className="h-2.5 overflow-hidden rounded-full bg-white/15">
             <div
               className="h-full rounded-full bg-emerald-400 transition-all duration-500"
@@ -1129,11 +946,6 @@ export default function TrackingPage() {
           </div>
         </div>
       </section>
-
-      {/* ==========================================
-          STATS
-      ========================================== */}
-
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
           {
@@ -1162,16 +974,13 @@ export default function TrackingPage() {
           },
         ].map((item) => {
           const Icon = item.icon;
-
           return (
             <div
               key={item.label}
               className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
             >
               <Icon size={19} className="text-emerald-600" />
-
               <p className="mt-3 text-xs text-slate-500">{item.label}</p>
-
               <p className="mt-2 text-2xl font-bold text-slate-900">
                 {item.value}
                 <span className="ml-1 text-xs font-normal text-slate-500">
@@ -1182,105 +991,87 @@ export default function TrackingPage() {
           );
         })}
       </div>
-
-      {/* ==========================================
-          TODAY
-      ========================================== */}
-
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <div className="mb-5 flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-            <Activity size={20} />
+      {isCurrentWeek && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+          <div className="mb-5 flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+              <Activity size={20} />
+            </div>
+            <div>
+              <h2 className="font-bold text-slate-900">Latihan Hari Ini</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                {formatLongDate(today)}
+              </p>
+            </div>
           </div>
-
-          <div>
-            <h2 className="font-bold text-slate-900">Latihan Hari Ini</h2>
-
-            <p className="mt-1 text-xs text-slate-500">
-              {formatLongDate(today)}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-4 rounded-xl bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="font-semibold text-slate-900">
-              {!started
-                ? "Jadwal Belum Dimulai"
-                : todaySession?.completedBy
+          <div className="flex flex-col gap-4 rounded-xl bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="font-semibold text-slate-900">
+                {todaySession?.completedBy
                   ? "Jadwal Hari Ini Selesai"
                   : todayPlan && todayPlan.type !== "REST"
                     ? TRAINING_TYPES[todayPlan.type] || todayPlan.type
-                    : "Hari Istirahat"}
-            </p>
-
-            <p className="mt-1 text-xs leading-relaxed text-slate-500">
-              {todayActivities.length > 0
-                ? `${todayActivities.length} aktivitas aktual tercatat hari ini.`
-                : todayPlan && todayPlan.type !== "REST"
-                  ? `${todayPlan.minutes || 0} menit sesuai rencana.`
-                  : "Tidak ada latihan terjadwal hari ini."}
-            </p>
+                    : todaysRecommendation
+                      ? "Hari Istirahat"
+                      : upcomingStart && upcomingStart > today
+                        ? `Jadwal baru mulai ${formatDate(upcomingStart)}`
+                        : "Belum Ada Jadwal Aktif"}
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                {todayActivities.length > 0
+                  ? `${todayActivities.length} sesi lari tercatat hari ini.`
+                  : todayPlan && todayPlan.type !== "REST"
+                    ? `${todayPlan.minutes || 0} menit sesuai rencana.`
+                    : "Tidak ada latihan terjadwal hari ini."}
+              </p>
+            </div>
+            {isCurrentWeek && (
+              <button
+                type="button"
+                onClick={() =>
+                  openActivityForm(
+                    today,
+                    todaySession && !todaySession.completedBy
+                      ? todaySession.dateKey
+                      : "",
+                  )
+                }
+                className="flex shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-700"
+              >
+                <Plus size={17} />
+                Catat Aktivitas
+              </button>
+            )}
           </div>
-
-          {isCurrentWeek && (
-            <button
-              type="button"
-              onClick={() =>
-                openActivityForm(
-                  today,
-                  started && todaySession && !todaySession.completedBy
-                    ? todaySession.dateKey
-                    : "",
-                )
-              }
-              className="flex shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-700"
-            >
-              <Plus size={17} />
-              Catat Aktivitas
-            </button>
-          )}
-        </div>
-      </section>
-
-      {/* ==========================================
-          WEEKLY SCHEDULE
-      ========================================== */}
-
+        </section>
+      )}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <CalendarDays size={21} className="text-emerald-600" />
-
             <div>
               <h2 className="font-bold text-slate-900">Jadwal Mingguan</h2>
-
               <p className="mt-1 text-xs text-slate-500">
                 Jadwal dan penyelesaian latihan
               </p>
             </div>
           </div>
-
           <div className="flex gap-2">
             <button
               type="button"
-              disabled={
-                loading ||
-                !weekStart ||
-                !effectiveStart ||
-                addDays(weekStart, -7) < startOfWeek(effectiveStart)
-              }
+              disabled={loading || !weekStart}
               onClick={() => changeWeek(-1)}
               className="rounded-lg border border-slate-200 p-2 text-slate-600 disabled:opacity-30"
               aria-label="Minggu sebelumnya"
             >
               <ArrowLeft size={17} />
             </button>
-
             <button
               type="button"
               disabled={
-                loading || !weekStart || weekStart >= startOfWeek(today)
+                loading ||
+                !weekStart ||
+                weekStart >= addDays(startOfWeek(today), 7)
               }
               onClick={() => changeWeek(1)}
               className="rounded-lg border border-slate-200 p-2 text-slate-600 disabled:opacity-30"
@@ -1290,34 +1081,24 @@ export default function TrackingPage() {
             </button>
           </div>
         </div>
-
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
           {Array.from({ length: 7 }, (_, index) => {
             const date = addDays(weekStart || today, index);
-            
-            const scheduled =
-              effectiveStart && startOfDay(date) >= effectiveStart
-                ? plan.find((day) => day.dayIndex === index)
-                : undefined;
-
+            const recForDate = recommendationOn(date, recommendations);
+            const scheduled = planDays(recForDate).find(
+              (day) => day.dayIndex === index,
+            );
             const session = sessions.find(
               (item) => item.dateKey === dateKey(date),
             );
-
             const completed = session?.completedBy || null;
-
             const actualOnDate = activities.filter((activity) =>
               sameDate(new Date(activity.start_time), date),
             );
-
             const training = scheduled && scheduled.type !== "REST";
-
             const future = startOfDay(date) > startOfDay(today);
-
-            const canRecord =!future;
-
+            const canRecord = !future;
             const isToday = sameDate(date, today);
-
             return (
               <div
                 key={index}
@@ -1334,37 +1115,41 @@ export default function TrackingPage() {
                     <p className="text-xs font-semibold text-slate-500">
                       {SHORT_DAYS[index]}
                     </p>
-
                     <p className="mt-1 text-xl font-bold text-slate-900">
                       {date.getDate()}
                     </p>
                   </div>
-
                   {completed ? (
                     <CheckCircle2 size={19} className="text-emerald-600" />
                   ) : (
                     <span className="h-2.5 w-2.5 rounded-full bg-slate-300" />
                   )}
                 </div>
-
                 <div className="mt-4 flex-1">
                   <p className="text-xs font-semibold text-slate-800">
                     {scheduled
                       ? TRAINING_TYPES[scheduled.type] || scheduled.type
-                      : "—"}
+                      : recForDate
+                        ? "Istirahat"
+                        : "Belum ada jadwal"}
                   </p>
-
                   <p className="mt-1 text-[11px] text-slate-500">
                     {scheduled?.minutes ? `${scheduled.minutes} menit` : "—"}
                   </p>
-
                   {actualOnDate.length > 0 && (
-                    <p className="mt-3 text-[11px] text-slate-600">
-                      {actualOnDate.length} aktivitas aktual
-                    </p>
+                    <div className="mt-3 space-y-1 text-[11px] text-slate-600">
+                      <p className="font-semibold">
+                        {actualOnDate.length} sesi lari tercatat
+                      </p>
+                      {actualOnDate.map((activity) => (
+                        <p key={activity.activity_id}>
+                          {Number(activity.distance_km).toFixed(2)} km ·{" "}
+                          {activity.duration_min} menit
+                        </p>
+                      ))}
+                    </div>
                   )}
                 </div>
-
                 <div className="mt-3 border-t border-slate-200 pt-3">
                   {completed ? (
                     <p className="text-[11px] font-semibold text-emerald-700">
@@ -1375,12 +1160,17 @@ export default function TrackingPage() {
                     <button
                       type="button"
                       onClick={() =>
-                        openActivityForm(date, session ? session.dateKey : "")
+                        openActivityForm(
+                          date,
+                          session && !session.completedBy
+                            ? session.dateKey
+                            : "",
+                        )
                       }
                       className="flex items-center gap-1 text-[11px] font-semibold text-emerald-700"
                     >
                       <Plus size={12} />
-                      {training ? "Catat hasil" : "Tambah aktivitas"}
+                      {training && session ? "Catat hasil" : "Tambah aktivitas"}
                     </button>
                   ) : (
                     <p className="text-[11px] text-slate-400">
@@ -1392,7 +1182,6 @@ export default function TrackingPage() {
             );
           })}
         </div>
-
         <p className="mt-5 flex items-start gap-2 border-t border-slate-100 pt-4 text-xs leading-relaxed text-slate-500">
           <Info size={15} className="shrink-0" />
           Jadwal selesai hanya jika aktivitas dihubungkan ke jadwal tersebut.
@@ -1400,32 +1189,24 @@ export default function TrackingPage() {
           menyelesaikan jadwal lain.
         </p>
       </section>
-
-      {/* ==========================================
-          ADDITIONAL ACTIVITY
-      ========================================== */}
-
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
               <Plus size={20} />
             </div>
-
             <div>
               <h2 className="font-bold text-slate-900">Aktivitas Tambahan</h2>
-
               <p className="mt-1 text-xs leading-relaxed text-slate-500">
                 Lari di luar jadwal atau ingin mencatat latihan bebas? Aktivitas
                 tetap masuk ke riwayat.
               </p>
-
               <p className="mt-2 text-xs font-semibold text-slate-600">
-                {additionalActivities} aktivitas tambahan minggu ini
+                {additionalActivities} aktivitas bebas minggu ini (tidak
+                terhubung ke jadwal)
               </p>
             </div>
           </div>
-
           <button
             type="button"
             onClick={() => openActivityForm(today)}
@@ -1436,38 +1217,28 @@ export default function TrackingPage() {
           </button>
         </div>
       </section>
-
-      {/* ==========================================
-          ACTIVITY HISTORY
-      ========================================== */}
-
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <div className="mb-5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <Activity size={21} className="text-emerald-600" />
-
             <div>
               <h2 className="font-bold text-slate-900">Riwayat Latihan</h2>
-
               <p className="mt-1 text-xs text-slate-500">
-                Hasil aktual minggu ini
+                Catatan sesi lari berdasarkan tanggal aktual, bukan jumlah
+                rekomendasi
               </p>
             </div>
           </div>
-
           <span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-600">
             {activities.length} sesi
           </span>
         </div>
-
         {activities.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-8 text-center">
             <Footprints size={28} className="mx-auto text-slate-400" />
-
             <p className="mt-3 text-sm font-semibold text-slate-700">
               Belum Ada Latihan Tercatat
             </p>
-
             <p className="mt-1 text-xs text-slate-500">
               Catat latihan yang sudah dilakukan untuk mengisi riwayat.
             </p>
@@ -1476,14 +1247,11 @@ export default function TrackingPage() {
           <div className="space-y-2">
             {[...activities].reverse().map((activity) => {
               const date = new Date(activity.start_time);
-
-              const linked =
-                activity.recommendation_id === rec.recommendation_id &&
-                Boolean(activity.planned_date);
-
+              const linked = Boolean(
+                activity.recommendation_id && activity.planned_date,
+              );
               const rescheduled =
                 linked && activity.planned_date !== dateKey(date);
-
               return (
                 <div
                   key={activity.activity_id}
@@ -1494,12 +1262,10 @@ export default function TrackingPage() {
                       <p className="text-sm font-semibold text-slate-900">
                         {formatLongDate(date)}
                       </p>
-
                       <p className="mt-1 text-xs text-slate-500">
                         {formatTime(date)}
                       </p>
                     </div>
-
                     <span
                       className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
                         linked
@@ -1510,7 +1276,6 @@ export default function TrackingPage() {
                       {linked ? "Sesuai rencana" : "Aktivitas tambahan"}
                     </span>
                   </div>
-
                   <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-600">
                     <span>
                       <strong className="text-slate-900">
@@ -1518,19 +1283,14 @@ export default function TrackingPage() {
                       </strong>{" "}
                       km
                     </span>
-
                     <span>{activity.duration_min} menit</span>
-
                     <span>
                       {formatPace(activity.distance_km, activity.duration_min)}{" "}
                       /km
                     </span>
-
                     <span>HR {activity.average_hr ?? "—"}</span>
-
                     <span>RPE {activity.rpe ?? "—"}</span>
                   </div>
-
                   {rescheduled && (
                     <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
                       <CalendarDays size={13} className="mr-1 inline" />
@@ -1546,42 +1306,28 @@ export default function TrackingPage() {
           </div>
         )}
       </section>
-
-      {/* ==========================================
-          RECOMMENDATION REASON
-      ========================================== */}
-
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <div className="mb-3 flex items-center gap-2">
           <Target size={19} className="text-emerald-600" />
-
           <h2 className="font-bold text-slate-900">Dasar Rekomendasi</h2>
         </div>
-
         <p className="text-sm leading-7 text-slate-600">
-          {rec.recommendation_reason ||
-            "Rencana latihan dibuat berdasarkan informasi dan tujuan latihan yang tersedia."}
+          {goalForWeek?.recommendation_reason ||
+            "Belum ada rekomendasi yang berlaku pada akhir minggu yang dipilih. Riwayat aktivitas tetap bisa dilihat."}
         </p>
       </section>
-
-      {/* ==========================================
-          NEXT RECOMMENDATION
-      ========================================== */}
-
       <section className="rounded-2xl border border-emerald-100 bg-emerald-50/60 p-5 sm:p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="font-bold text-slate-900">
               Ingin Membuat Rekomendasi Baru?
             </h2>
-
             <p className="mt-2 max-w-xl text-xs leading-relaxed text-slate-600">
               Aktivitas aktual yang kamu catat akan digunakan sebagai riwayat
               latihan untuk rekomendasi berikutnya. Kamu bebas membuat
               rekomendasi kapan saja, tanpa kewajiban setiap minggu.
             </p>
           </div>
-
           <button
             type="button"
             onClick={() => router.push("/recommendation")}
@@ -1592,11 +1338,6 @@ export default function TrackingPage() {
           </button>
         </div>
       </section>
-
-      {/* ==========================================
-          MODAL
-      ========================================== */}
-
       {showForm && (
         <ActivityModal
           form={form}

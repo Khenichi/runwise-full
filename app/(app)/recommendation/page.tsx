@@ -29,9 +29,9 @@ import { supabase } from "@/lib/supabase";
 import { buildFeatures, makePlan, predictCluster } from "@/lib/runwise-engine";
 import type { ActivityRow, Goal, PlanDay } from "@/lib/runwise-engine";
 import { ageOnDate } from "@/lib/hr-preprocessing";
-//* =====================================================*
-//* TYPES*
-//* =====================================================*
+// =====================================================
+// TYPES
+// =====================================================
 type FormRow = {
   id: string;
   startTime: string;
@@ -121,9 +121,9 @@ const typeNames: Record<string, string> = {
   RECOVERY: "Recovery",
   REST: "Istirahat",
 };
-//* =====================================================*
-//* HELPERS*
-//* =====================================================*
+// =====================================================
+// HELPERS
+// =====================================================
 function getRpeLabel(rpe: number): string {
   if (rpe <= 2) return "Sangat ringan";
   if (rpe <= 4) return "Ringan";
@@ -197,13 +197,13 @@ function convertStoredActivity(
     age_years: ageOnDate(birthDate, startTime),
   };
 }
-//* =====================================================*
-//* INITIAL RECOMMENDATION*
-//* =====================================================*
-//* Dipakai jika data aktivitas terbaru belum mencukupi.*
-//* Tidak menggunakan prediksi K-Means.*
-//* Tujuan TEMPO/INTERVAL tetap diperhatikan, tetapi*
-//* latihan intensif belum langsung diberikan.*
+// =====================================================
+// INITIAL RECOMMENDATION
+// =====================================================
+// Dipakai jika data aktivitas terbaru belum mencukupi.
+// Tidak menggunakan prediksi K-Means.
+// Tujuan TEMPO/INTERVAL tetap diperhatikan, tetapi
+// latihan intensif belum langsung diberikan.
 function makeInitialPlan(
   goal: Goal,
   availableDays: number[],
@@ -219,7 +219,6 @@ function makeInitialPlan(
     sortedDays.length,
     goal === "RECOVERY" ? 2 : 3,
   );
-  //* Sebarkan sesi agar tidak terlalu berdekatan.*
   const combinations = (items: number[], count: number): number[][] => {
     if (count === 0) return [[]];
     if (items.length < count) return [];
@@ -240,9 +239,7 @@ function makeInitialPlan(
       const next =
         days[(i + 1) % days.length] + (i === days.length - 1 ? 7 : 0);
       const gap = next - current;
-      //* Penalti sesi berurutan.*
       if (gap === 1) total += 10;
-      //* Usahakan jarak antarsesi merata.*
       total += Math.pow(gap - 7 / days.length, 2);
     }
     return total;
@@ -279,8 +276,6 @@ function makeInitialPlan(
             : 20,
       };
     }
-    //* Untuk pemula, tujuan tempo/interval*
-    //* diawali dengan fondasi lari ringan.*
     return {
       dayIndex,
       type: "EASY",
@@ -309,9 +304,9 @@ function makeInitialPlan(
       "Durasi dapat disesuaikan dengan kemampuan dan kondisi tubuh.",
   };
 }
-//* =====================================================*
-//* REUSABLE COMPONENTS*
-//* =====================================================*
+// =====================================================
+// REUSABLE COMPONENTS
+// =====================================================
 function SectionCard({
   number,
   title,
@@ -384,9 +379,9 @@ function FormInput({
     </label>
   );
 }
-//* =====================================================*
-//* ACTIVITY FORM*
-//* =====================================================*
+// =====================================================
+// ACTIVITY FORM
+// =====================================================
 function ActivityFormCard({
   row,
   index,
@@ -504,9 +499,9 @@ function ActivityFormCard({
     </div>
   );
 }
-//* =====================================================*
-//* RECOMMENDATION RESULT*
-//* =====================================================*
+// =====================================================
+// RECOMMENDATION RESULT
+// =====================================================
 function RecommendationResult({
   result,
   onReset,
@@ -525,6 +520,14 @@ function RecommendationResult({
   const weekStart = new Date(effectiveStart);
   weekStart.setHours(0, 0, 0, 0);
   weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
+
+  // Minggu pertama bisa parsial apabila rekomendasi dibuat di tengah minggu.
+  const firstWeekSessions = result.days.filter((day) => {
+    if (day.type === "REST") return false;
+    const date = new Date(weekStart);
+    date.setDate(date.getDate() + day.dayIndex);
+    return date >= effectiveStart;
+  }).length;
   return (
     <div className="space-y-5">
       <section className="rounded-2xl bg-slate-900 p-6 text-white sm:p-8">
@@ -597,7 +600,8 @@ function RecommendationResult({
                 month: "long",
                 year: "numeric",
               })}
-              . Jadwal mingguan lengkap berlaku pada minggu berikutnya.
+              . Minggu pertama memiliki {firstWeekSessions} sesi terjadwal;
+              target {result.frequency} sesi/minggu berlaku untuk minggu penuh.
             </p>
           </div>
         </div>
@@ -678,12 +682,11 @@ function RecommendationResult({
     </div>
   );
 }
-//* =====================================================*
-//* MAIN PAGE*
-//* =====================================================*
+// =====================================================
+// MAIN PAGE
+// =====================================================
 export default function RecommendationPage() {
   const router = useRouter();
-  //* Tidak wajib mengisi sesi lari.*
   const [rows, setRows] = useState<FormRow[]>([]);
   const [goal, setGoal] = useState<Goal>("AEROBIC");
   const [available, setAvailable] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
@@ -701,9 +704,6 @@ export default function RecommendationPage() {
     });
     return () => cancelAnimationFrame(frame);
   }, [error]);
-  //* ===================================================*
-  //* FORM HANDLERS*
-  //* ===================================================*
   const setField = (id: string, key: keyof FormRow, value: string) => {
     setRows((current) =>
       current.map((row) => (row.id === id ? { ...row, [key]: value } : row)),
@@ -721,9 +721,6 @@ export default function RecommendationPage() {
         : [...current, day].sort((a, b) => a - b),
     );
   };
-  //* ===================================================*
-  //* PREPARE OPTIONAL ACTIVITIES*
-  //* ===================================================*
   function prepareWithBirthDate(birthDate: string): ActivityRow[] {
     const parsed = rows
       .filter((row) => !isRowEmpty(row))
@@ -791,9 +788,6 @@ export default function RecommendationPage() {
     }
     return parsed;
   }
-  //* ===================================================*
-  //* GENERATE RECOMMENDATION*
-  //* ===================================================*
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (loading) return;
@@ -804,17 +798,11 @@ export default function RecommendationPage() {
       if (available.length === 0) {
         throw new Error("Pilih minimal satu hari latihan.");
       }
-      //* -----------------------------------------------*
-      //* AUTH*
-      //* -----------------------------------------------*
       const { data: auth, error: authError } = await supabase.auth.getUser();
       if (authError || !auth.user) {
         throw new Error("Silakan login kembali.");
       }
       const userId = auth.user.id;
-      //* -----------------------------------------------*
-      //* PROFILE*
-      //* -----------------------------------------------*
       const { data: profile, error: profileError } = await supabase
         .from("users")
         .select("birth_date")
@@ -830,13 +818,7 @@ export default function RecommendationPage() {
           "Versi prototipe ditujukan untuk pengguna usia 18–90 tahun.",
         );
       }
-      //* -----------------------------------------------*
-      //* OPTIONAL MANUAL ACTIVITIES*
-      //* -----------------------------------------------*
       const prepared = prepareWithBirthDate(birthDate);
-      //* -----------------------------------------------*
-      //* FETCH SAVED HISTORY*
-      //* -----------------------------------------------*
       const { data: historyRaw, error: historyError } = await supabase
         .from("running_activity")
         .select(
@@ -854,9 +836,6 @@ export default function RecommendationPage() {
       const history: StoredActivity[] = (historyRaw || []).map((row) =>
         convertStoredActivity(row as Record<string, unknown>, birthDate),
       );
-      //* -----------------------------------------------*
-      //* DUPLICATE VALIDATION*
-      //* -----------------------------------------------*
       const existingTimes = new Set(
         history.map((row) => Date.parse(row.start_time)),
       );
@@ -867,9 +846,6 @@ export default function RecommendationPage() {
           );
         }
       }
-      //* -----------------------------------------------*
-      //* MERGE HISTORY*
-      //* -----------------------------------------------*
       const allActivities: StoredActivity[] = [...history, ...prepared].sort(
         (a, b) => Date.parse(a.start_time) - Date.parse(b.start_time),
       );
@@ -879,17 +855,11 @@ export default function RecommendationPage() {
         const time = Date.parse(row.start_time);
         return time >= cutoff && time <= now && isValidActivity(row);
       });
-      //* -----------------------------------------------*
-      //* SELECT RECOMMENDATION METHOD*
-      //* -----------------------------------------------*
       let plan: PlanResult;
       let isInitial = true;
       let clusterLabel: number | null = null;
       let modelVersion = "rule-based-initial";
       let modelFeatures: Record<string, number> | null = null;
-      //* Minimal dua aktivitas valid pada tujuh hari*
-      //* terakhir. Jika tidak cukup, gunakan aturan*
-      //* rekomendasi awal.*
       if (recentActivities.length >= 2) {
         const last = recentActivities[recentActivities.length - 1];
         const lastTime = Date.parse(last.start_time);
@@ -944,12 +914,6 @@ export default function RecommendationPage() {
       } else {
         plan = makeInitialPlan(goal, available, history.length > 0);
       }
-      //* -----------------------------------------------*
-      //* USER-FACING REASON*
-      //* -----------------------------------------------*
-      //* Alasan dari engine dapat memuat informasi*
-      //* teknis. Tampilkan alasan yang lebih mudah*
-      //* dipahami tanpa nomor cluster.*
       const publicReason = isInitial
         ? plan.reason
         : `Rekomendasi disusun berdasarkan ${
@@ -959,9 +923,6 @@ export default function RecommendationPage() {
           }, serta ${available.length} hari yang tersedia. ` +
           `Frekuensi yang disarankan adalah ${plan.frequency} sesi per minggu. ` +
           "Jadwal juga mempertimbangkan waktu istirahat agar latihan dapat dilakukan secara bertahap.";
-      //* -----------------------------------------------*
-      //* SAVE NEW ACTIVITIES*
-      //* -----------------------------------------------*
       let insertedActivities: {
         activity_id: string;
       }[] = [];
@@ -987,9 +948,6 @@ export default function RecommendationPage() {
         }
         insertedActivities = inserted || [];
       }
-      //* -----------------------------------------------*
-      //* SAVE RECOMMENDATION*
-      //* -----------------------------------------------*
       const selectedIntensity =
         goal === "RECOVERY"
           ? "rendah"
@@ -1000,8 +958,6 @@ export default function RecommendationPage() {
         .from("recommendation")
         .insert({
           user_id: userId,
-          //* NULL untuk rekomendasi awal.*
-          //* Tidak memalsukan hasil K-Means.*
           cluster_label: clusterLabel,
           selected_intensity: selectedIntensity,
           recommended_frequency_per_week: plan.frequency,
@@ -1016,9 +972,6 @@ export default function RecommendationPage() {
       if (recError) {
         throw recError;
       }
-      //* -----------------------------------------------*
-      //* LINK ACTIVITIES*
-      //* -----------------------------------------------*
       const linkedIds = [
         ...recentActivities
           .map((row) => row.activity_id)
@@ -1042,14 +995,9 @@ export default function RecommendationPage() {
           );
         }
       }
-      //* -----------------------------------------------*
-      //* DISPLAY RESULT*
-      //* -----------------------------------------------*
-      // Tracking menggunakan tanggal lokal besok sebagai awal berlaku.
       const effectiveDate = new Date(recommendation.created_at);
       effectiveDate.setHours(0, 0, 0, 0);
       effectiveDate.setDate(effectiveDate.getDate() + 1);
-
       setResult({
         id: recommendation.recommendation_id,
         frequency: plan.frequency,
@@ -1067,16 +1015,12 @@ export default function RecommendationPage() {
       setLoading(false);
     }
   }
-  //* ===================================================*
-  //* RENDER*
-  //* ===================================================*
   return (
     <div className="mx-auto max-w-6xl space-y-6 pb-12">
       <PageHeader
         title="Rekomendasi Latihan"
         description="Dapatkan rekomendasi frekuensi dan jadwal latihan mingguan sesuai kebutuhanmu."
       />
-      {/** INTRO **/}
       <section className="rounded-2xl bg-slate-900 p-6 text-white sm:p-8">
         <div className="flex items-start justify-between gap-4">
           <div className="max-w-xl">
@@ -1113,7 +1057,6 @@ export default function RecommendationPage() {
           ))}
         </div>
       </section>
-      {/** ERROR **/}
       {error && (
         <div
           ref={errorRef}
@@ -1140,7 +1083,6 @@ export default function RecommendationPage() {
         />
       ) : (
         <form onSubmit={handleSubmit} className="space-y-5">
-          {/** STEP 01 **/}
           <SectionCard
             number="01"
             title="Riwayat Sesi Lari"
@@ -1189,7 +1131,6 @@ export default function RecommendationPage() {
               </p>
             </div>
           </SectionCard>
-          {/** STEP 02 **/}
           <SectionCard
             number="02"
             title="Fokus Latihan"
@@ -1251,7 +1192,6 @@ export default function RecommendationPage() {
               </p>
             </div>
           </SectionCard>
-          {/** STEP 03 **/}
           <SectionCard
             number="03"
             title="Pilih Hari Latihan"
@@ -1318,7 +1258,6 @@ export default function RecommendationPage() {
               )}
             </div>
           </SectionCard>
-          {/** SUBMIT **/}
           <div className="rounded-2xl border border-emerald-100 bg-emerald-50/60 p-5 sm:p-6">
             <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
               <div>
