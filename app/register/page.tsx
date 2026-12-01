@@ -91,6 +91,14 @@ function Field({
   );
 }
 
+const MIN_AGE = 18;
+const MAX_AGE = 90;
+const AGE_ERROR = `RunWise hanya diperuntukkan bagi pengguna berusia ${MIN_AGE}–${MAX_AGE} tahun.`;
+
+function isEligibleAge(age: number): boolean {
+  return Number.isInteger(age) && age >= MIN_AGE && age <= MAX_AGE;
+}
+
 const inputClass =
   "h-12 w-full min-w-0 rounded-xl border border-slate-200 bg-white pl-11 pr-4 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/10";
 
@@ -167,6 +175,10 @@ export default function RegisterPage() {
     return age;
   }
 
+  const userAge = calculateAge(form.birthDate);
+  const ageValid = isEligibleAge(userAge);
+  const showAgeError = Boolean(form.birthDate) && !ageValid;
+
   // ===================================================
   // HANDLE REGISTER
   // ===================================================
@@ -191,8 +203,8 @@ export default function RegisterPage() {
       return;
     }
 
-    if (age < 0 || age > 120) {
-      setError("Tanggal lahir tidak valid.");
+    if (!isEligibleAge(age)) {
+      setError(AGE_ERROR);
       return;
     }
 
@@ -382,21 +394,45 @@ export default function RegisterPage() {
 
                 {/* Date + Gender */}
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <Field
-                    label="Tanggal Lahir"
-                    htmlFor="register-birthdate"
-                    icon={CalendarDays}
-                  >
-                    <input
-                      id="register-birthdate"
-                      required
-                      type="date"
-                      max={new Date().toISOString().split("T")[0]}
-                      value={form.birthDate}
-                      onChange={(event) => set("birthDate", event.target.value)}
-                      className={inputClass}
-                    />
-                  </Field>
+                  <div className="min-w-0">
+                    <Field
+                      label="Tanggal Lahir"
+                      htmlFor="register-birthdate"
+                      icon={CalendarDays}
+                    >
+                      <input
+                        id="register-birthdate"
+                        required
+                        type="date"
+                        max={new Date().toISOString().split("T")[0]}
+                        value={form.birthDate}
+                        onChange={(event) =>
+                          set("birthDate", event.target.value)
+                        }
+                        aria-invalid={showAgeError}
+                        aria-describedby={
+                          showAgeError ? "register-age-error" : undefined
+                        }
+                        className={
+                          showAgeError
+                            ? inputClass.replace(
+                                "border-slate-200",
+                                "border-red-500",
+                              )
+                            : inputClass
+                        }
+                      />
+                    </Field>
+                    {showAgeError && (
+                      <p
+                        id="register-age-error"
+                        role="alert"
+                        className="mt-1.5 text-xs text-red-500"
+                      >
+                        {AGE_ERROR}
+                      </p>
+                    )}
+                  </div>
 
                   <Field
                     label="Jenis Kelamin"
@@ -609,7 +645,9 @@ export default function RegisterPage() {
                 {/* Submit */}
                 <button
                   type="submit"
-                  disabled={loading || !passwordValid || !passwordsMatch}
+                  disabled={
+                    loading || !passwordValid || !passwordsMatch || !ageValid
+                  }
                   className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {loading ? (
