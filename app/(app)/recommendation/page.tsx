@@ -11,15 +11,12 @@ import {
   CheckCircle2,
   Clock3,
   Footprints,
-  Gauge,
   HeartPulse,
   Info,
   Leaf,
   Loader2,
-  Plus,
   RotateCcw,
   Target,
-  Trash2,
   TrendingUp,
   Zap,
 } from "lucide-react";
@@ -32,21 +29,15 @@ import { ageOnDate } from "@/lib/hr-preprocessing";
 // =====================================================
 // TYPES
 // =====================================================
-type FormRow = {
-  id: string;
-  startTime: string;
-  distance: string;
-  duration: string;
-  averageHr: string;
-  peakHr: string;
-  rpe: number;
-};
 type Result = {
   id: string;
   frequency: number;
   reason: string;
   days: PlanDay[];
   isInitial: boolean;
+  clusterLabel: number | null;
+  goal: Goal;
+  availableDays: number[];
   effectiveStart: string;
 };
 type GoalOption = {
@@ -64,15 +55,6 @@ type PlanResult = {
   days: PlanDay[];
 };
 const DAY_MS = 86400000;
-const newRow = (): FormRow => ({
-  id: `${Date.now()}-${Math.random()}`,
-  startTime: "",
-  distance: "",
-  duration: "",
-  averageHr: "",
-  peakHr: "",
-  rpe: 5,
-});
 const goals: GoalOption[] = [
   {
     value: "AEROBIC",
@@ -124,39 +106,6 @@ const typeNames: Record<string, string> = {
 // =====================================================
 // HELPERS
 // =====================================================
-function getRpeLabel(rpe: number): string {
-  if (rpe <= 2) return "Sangat ringan";
-  if (rpe <= 4) return "Ringan";
-  if (rpe <= 6) return "Sedang";
-  if (rpe <= 8) return "Berat";
-  return "Sangat berat";
-}
-function formatPace(distance: string, duration: string): string {
-  const km = Number(distance);
-  const minutes = Number(duration);
-  if (
-    !Number.isFinite(km) ||
-    !Number.isFinite(minutes) ||
-    km <= 0 ||
-    minutes <= 0
-  ) {
-    return "—";
-  }
-  const seconds = Math.round((minutes / km) * 60);
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(
-    2,
-    "0",
-  )} /km`;
-}
-function isRowEmpty(row: FormRow): boolean {
-  return (
-    !row.startTime &&
-    !row.distance &&
-    !row.duration &&
-    !row.averageHr &&
-    !row.peakHr
-  );
-}
 function isValidActivity(row: ActivityRow): boolean {
   return (
     Number.isFinite(Date.parse(row.start_time)) &&
@@ -342,163 +291,6 @@ function SectionCard({
     </section>
   );
 }
-function FormInput({
-  label,
-  value,
-  onChange,
-  type = "number",
-  placeholder,
-  min,
-  max,
-  step,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  type?: string;
-  placeholder?: string;
-  min?: number;
-  max?: number;
-  step?: string;
-}) {
-  return (
-    <label className="block min-w-0">
-      <span className="mb-2 block text-xs font-semibold text-slate-600">
-        {label}
-      </span>
-      <input
-        type={type}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        min={min}
-        max={max}
-        step={step}
-        placeholder={placeholder}
-        className="h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/10"
-      />
-    </label>
-  );
-}
-// =====================================================
-// ACTIVITY FORM
-// =====================================================
-function ActivityFormCard({
-  row,
-  index,
-  onRemove,
-  onFieldChange,
-  onRpeChange,
-}: {
-  row: FormRow;
-  index: number;
-  onRemove: () => void;
-  onFieldChange: (key: keyof FormRow, value: string) => void;
-  onRpeChange: (value: number) => void;
-}) {
-  return (
-    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-      <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-3">
-        <div className="flex items-center gap-3">
-          <Footprints size={19} className="text-emerald-600" />
-          <p className="text-sm font-bold text-slate-900">
-            Sesi Lari {index + 1}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onRemove}
-          className="flex items-center gap-1 text-xs font-medium text-red-600 hover:text-red-700"
-        >
-          <Trash2 size={15} />
-          Hapus
-        </button>
-      </div>
-      <div className="space-y-5 p-4 sm:p-5">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <FormInput
-            label="Tanggal & Waktu"
-            type="datetime-local"
-            value={row.startTime}
-            onChange={(value) => onFieldChange("startTime", value)}
-          />
-          <FormInput
-            label="Jarak (km)"
-            value={row.distance}
-            onChange={(value) => onFieldChange("distance", value)}
-            placeholder="Contoh: 5.00"
-            min={0.01}
-            step="0.01"
-          />
-          <FormInput
-            label="Durasi (menit)"
-            value={row.duration}
-            onChange={(value) => onFieldChange("duration", value)}
-            placeholder="Contoh: 30"
-            min={1}
-            step="1"
-          />
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <FormInput
-            label="Average HR (bpm)"
-            value={row.averageHr}
-            onChange={(value) => onFieldChange("averageHr", value)}
-            placeholder="Contoh: 145"
-            min={35}
-            max={240}
-            step="1"
-          />
-          <FormInput
-            label="Maximum HR (bpm)"
-            value={row.peakHr}
-            onChange={(value) => onFieldChange("peakHr", value)}
-            placeholder="Contoh: 170"
-            min={35}
-            max={240}
-            step="1"
-          />
-        </div>
-        <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
-          <div className="mb-4 flex items-center justify-between">
-            <div>
-              <p className="text-sm font-semibold text-slate-800">
-                Tingkat Usaha (RPE)
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                Seberapa berat latihan ini terasa?
-              </p>
-            </div>
-            <span className="text-sm font-bold text-emerald-700">
-              {row.rpe}/10
-            </span>
-          </div>
-          <input
-            type="range"
-            min={1}
-            max={10}
-            value={row.rpe}
-            onChange={(event) => onRpeChange(Number(event.target.value))}
-            className="w-full accent-emerald-600"
-          />
-          <div className="mt-2 flex justify-between text-xs text-slate-500">
-            <span>Sangat ringan</span>
-            <span>{getRpeLabel(row.rpe)}</span>
-            <span>Sangat berat</span>
-          </div>
-        </div>
-        <div className="flex items-center justify-between rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3">
-          <div className="flex items-center gap-2 text-sm font-medium text-emerald-800">
-            <Gauge size={17} />
-            Pace Otomatis
-          </div>
-          <span className="font-bold text-emerald-800">
-            {formatPace(row.distance, row.duration)}
-          </span>
-        </div>
-      </div>
-    </div>
-  );
-}
 // =====================================================
 // RECOMMENDATION RESULT
 // =====================================================
@@ -581,6 +373,47 @@ function RecommendationResult({
         <div className="mb-3 flex items-center gap-2">
           <Info size={19} className="text-emerald-600" />
           <h3 className="font-bold text-slate-900">Dasar Rekomendasi</h3>
+        </div>
+        <div className="mb-4 grid gap-3 sm:grid-cols-2">
+          <div className="rounded-xl border border-emerald-100 bg-emerald-50 p-4">
+            <p className="text-xs font-semibold text-emerald-700">
+              Kategori pola aktivitas
+            </p>
+            <p className="mt-1 font-bold text-slate-900">
+              {result.clusterLabel === 0
+                ? "Cluster 0 — Frekuensi dan volume relatif rendah"
+                : result.clusterLabel === 1
+                  ? "Cluster 1 — Frekuensi dan volume relatif tinggi"
+                  : result.clusterLabel == null
+                    ? "Rekomendasi awal — tanpa cluster"
+                    : `Cluster ${result.clusterLabel}`}
+            </p>
+            <p className="mt-2 text-xs leading-relaxed text-slate-600">
+              {result.clusterLabel === 0
+                ? "Pada dataset penelitian, kelompok ini cenderung memiliki jeda antarsesi lebih panjang serta respons denyut jantung dan tingkat usaha lebih tinggi."
+                : result.clusterLabel === 1
+                  ? "Pada dataset penelitian, kelompok ini cenderung memiliki jeda antarsesi lebih pendek serta respons denyut jantung dan tingkat usaha relatif lebih rendah."
+                  : "Model clustering tidak digunakan untuk rencana ini. Sistem menggunakan aturan rekomendasi awal."}
+            </p>
+            <p className="mt-2 text-xs text-slate-500">
+              Kategori menggambarkan pola sesi latihan, bukan diagnosis atau
+              tingkat kemampuan permanen.
+            </p>
+          </div>
+          <div className="rounded-xl bg-slate-50 p-4">
+            <p className="text-xs font-semibold text-slate-500">
+              Tujuan latihan
+            </p>
+            <p className="mt-1 font-semibold text-slate-900">
+              {goals.find((item) => item.value === result.goal)?.label}
+            </p>
+            <p className="mt-3 text-xs font-semibold text-slate-500">
+              Hari tersedia
+            </p>
+            <p className="mt-1 text-sm text-slate-700">
+              {result.availableDays.map((day) => dayNames[day]).join(", ")}
+            </p>
+          </div>
         </div>
         <p className="text-sm leading-7 text-slate-600">{result.reason}</p>
       </section>
@@ -687,10 +520,11 @@ function RecommendationResult({
 // =====================================================
 export default function RecommendationPage() {
   const router = useRouter();
-  const [rows, setRows] = useState<FormRow[]>([]);
   const [goal, setGoal] = useState<Goal>("AEROBIC");
   const [available, setAvailable] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
   const [loading, setLoading] = useState(false);
+  const [showConfirmation, setShowConfirmation] = useState(false);
+  const submittingRef = useRef(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<Result | null>(null);
   const errorRef = useRef<HTMLDivElement>(null);
@@ -704,16 +538,6 @@ export default function RecommendationPage() {
     });
     return () => cancelAnimationFrame(frame);
   }, [error]);
-  const setField = (id: string, key: keyof FormRow, value: string) => {
-    setRows((current) =>
-      current.map((row) => (row.id === id ? { ...row, [key]: value } : row)),
-    );
-  };
-  const setRpe = (id: string, value: number) => {
-    setRows((current) =>
-      current.map((row) => (row.id === id ? { ...row, rpe: value } : row)),
-    );
-  };
   const toggleDay = (day: number) => {
     setAvailable((current) =>
       current.includes(day)
@@ -721,76 +545,15 @@ export default function RecommendationPage() {
         : [...current, day].sort((a, b) => a - b),
     );
   };
-  function prepareWithBirthDate(birthDate: string): ActivityRow[] {
-    const parsed = rows
-      .filter((row) => !isRowEmpty(row))
-      .map((row, index) => {
-        if (
-          !row.startTime ||
-          !row.distance ||
-          !row.duration ||
-          !row.averageHr ||
-          !row.peakHr
-        ) {
-          throw new Error(
-            `Lengkapi seluruh data sesi lari ${index + 1}, atau hapus sesi tersebut.`,
-          );
-        }
-        const start = new Date(row.startTime);
-        const distance = Number(row.distance);
-        const duration = Number(row.duration);
-        const average = Number(row.averageHr);
-        const peak = Number(row.peakHr);
-        if (Number.isNaN(start.getTime()) || start.getTime() > Date.now()) {
-          throw new Error(`Tanggal sesi ${index + 1} tidak valid.`);
-        }
-        if (
-          !Number.isFinite(distance) ||
-          distance <= 0 ||
-          !Number.isFinite(duration) ||
-          duration <= 0
-        ) {
-          throw new Error(`Jarak dan durasi sesi ${index + 1} harus positif.`);
-        }
-        if (
-          !Number.isFinite(average) ||
-          !Number.isFinite(peak) ||
-          average < 35 ||
-          average > 240 ||
-          peak < average ||
-          peak > 240
-        ) {
-          throw new Error(`Data detak jantung sesi ${index + 1} tidak valid.`);
-        }
-        if (!Number.isInteger(row.rpe) || row.rpe < 1 || row.rpe > 10) {
-          throw new Error(`RPE sesi ${index + 1} harus 1–10.`);
-        }
-        const age = ageOnDate(birthDate, row.startTime);
-        if (!Number.isInteger(age) || age < 18 || age > 90) {
-          throw new Error(
-            "Versi prototipe ditujukan untuk pengguna usia 18–90 tahun.",
-          );
-        }
-        return {
-          start_time: start.toISOString(),
-          distance_km: distance,
-          duration_min: duration,
-          pace_min_per_km: duration / distance,
-          average_hr: average,
-          peak_hr: peak,
-          rpe: row.rpe,
-          age_years: age,
-        };
-      })
-      .sort((a, b) => Date.parse(a.start_time) - Date.parse(b.start_time));
-    if (new Set(parsed.map((row) => row.start_time)).size !== parsed.length) {
-      throw new Error("Ada dua sesi dengan waktu identik.");
-    }
-    return parsed;
-  }
-  async function handleSubmit(e: FormEvent) {
+  function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (loading) return;
+    if (loading || submittingRef.current || available.length === 0) return;
+    setShowConfirmation(true);
+  }
+  async function generateRecommendation() {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setShowConfirmation(false);
     setLoading(true);
     setError("");
     setResult(null);
@@ -818,7 +581,6 @@ export default function RecommendationPage() {
           "Versi prototipe ditujukan untuk pengguna usia 18–90 tahun.",
         );
       }
-      const prepared = prepareWithBirthDate(birthDate);
       const { data: historyRaw, error: historyError } = await supabase
         .from("running_activity")
         .select(
@@ -836,17 +598,7 @@ export default function RecommendationPage() {
       const history: StoredActivity[] = (historyRaw || []).map((row) =>
         convertStoredActivity(row as Record<string, unknown>, birthDate),
       );
-      const existingTimes = new Set(
-        history.map((row) => Date.parse(row.start_time)),
-      );
-      for (const activity of prepared) {
-        if (existingTimes.has(Date.parse(activity.start_time))) {
-          throw new Error(
-            "Sesi dengan waktu yang sama sudah tersimpan. Jangan input ulang.",
-          );
-        }
-      }
-      const allActivities: StoredActivity[] = [...history, ...prepared].sort(
+      const allActivities = [...history].sort(
         (a, b) => Date.parse(a.start_time) - Date.parse(b.start_time),
       );
       const now = Date.now();
@@ -914,40 +666,21 @@ export default function RecommendationPage() {
       } else {
         plan = makeInitialPlan(goal, available, history.length > 0);
       }
-      const publicReason = isInitial
-        ? plan.reason
-        : `Rekomendasi disusun berdasarkan ${
-            recentActivities.length
-          } aktivitas lari terbaru, fokus ${
-            goals.find((item) => item.value === goal)?.label || "latihan"
-          }, serta ${available.length} hari yang tersedia. ` +
-          `Frekuensi yang disarankan adalah ${plan.frequency} sesi per minggu. ` +
-          "Jadwal juga mempertimbangkan waktu istirahat agar latihan dapat dilakukan secara bertahap.";
-      let insertedActivities: {
-        activity_id: string;
-      }[] = [];
-      if (prepared.length > 0) {
-        const { data: inserted, error: activityError } = await supabase
-          .from("running_activity")
-          .insert(
-            prepared.map((row) => ({
-              user_id: userId,
-              start_time: row.start_time,
-              duration_min: row.duration_min,
-              distance_km: row.distance_km,
-              pace_min_per_km: Number(row.pace_min_per_km.toFixed(4)),
-              average_hr: row.average_hr,
-              peak_hr: row.peak_hr,
-              rpe: row.rpe,
-              age_years: row.age_years,
-            })),
-          )
-          .select("activity_id");
-        if (activityError) {
-          throw activityError;
-        }
-        insertedActivities = inserted || [];
-      }
+      const publicReason = [
+        plan.reason,
+        !isInitial
+          ? `Analisis menggunakan ${recentActivities.length} sesi lari terbaru. Frekuensi yang disarankan adalah ${plan.frequency} sesi per minggu dengan ${available.length} hari tersedia.`
+          : "",
+        (goal === "TEMPO" || goal === "INTERVAL") &&
+        plan.days.some(
+          (day) => day.type === "EASY" || day.type === "LONG_EASY",
+        ) &&
+        !plan.days.some((day) => day.type === goal)
+          ? "Walaupun tujuanmu adalah tempo atau interval, jadwal saat ini belum memuat sesi tersebut. Easy run digunakan sebagai latihan dasar dengan intensitas ringan. Tujuan latihan bukan jaminan bahwa jenis latihan intensif langsung diberikan."
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
       const selectedIntensity =
         goal === "RECOVERY"
           ? "rendah"
@@ -976,7 +709,6 @@ export default function RecommendationPage() {
         ...recentActivities
           .map((row) => row.activity_id)
           .filter((id): id is string => Boolean(id)),
-        ...insertedActivities.map((row) => row.activity_id),
       ];
       const uniqueIds = [...new Set(linkedIds)];
       if (uniqueIds.length > 0) {
@@ -1004,6 +736,9 @@ export default function RecommendationPage() {
         reason: publicReason,
         days: plan.days,
         isInitial,
+        clusterLabel,
+        goal,
+        availableDays: [...available],
         effectiveStart: effectiveDate.toISOString(),
       });
     } catch (err) {
@@ -1012,6 +747,7 @@ export default function RecommendationPage() {
         err instanceof Error ? err.message : "Gagal membuat rekomendasi.",
       );
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   }
@@ -1071,12 +807,105 @@ export default function RecommendationPage() {
           </div>
         </div>
       )}
+      {showConfirmation && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          onClick={() => setShowConfirmation(false)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setShowConfirmation(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-title"
+            className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center gap-3">
+              <div className="rounded-xl bg-amber-50 p-3 text-amber-600">
+                <AlertCircle size={24} />
+              </div>
+              <div>
+                <h2
+                  id="confirm-title"
+                  className="text-lg font-bold text-slate-900"
+                >
+                  Buat Rekomendasi Baru?
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Periksa pilihanmu sebelum melanjutkan.
+                </p>
+              </div>
+            </div>
+            <div className="space-y-4 rounded-xl bg-slate-50 p-4">
+              <div>
+                <p className="text-xs font-semibold text-slate-500">
+                  Tujuan latihan
+                </p>
+                <p className="mt-1 font-bold text-slate-900">
+                  {goals.find((item) => item.value === goal)?.label}
+                </p>
+                <p className="mt-1 text-xs text-slate-600">
+                  {goals.find((item) => item.value === goal)?.detail}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-slate-500">
+                  Hari tersedia ({available.length} hari)
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {available.map((day) => (
+                    <span
+                      key={day}
+                      className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800"
+                    >
+                      {dayNames[day]}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-slate-500">
+                  Sumber data aktivitas
+                </p>
+                <p className="mt-1 text-sm text-slate-800">Histori tersimpan</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Histori tersimpan digunakan otomatis.
+                </p>
+              </div>
+            </div>
+            <p className="my-4 text-sm leading-relaxed text-slate-600">
+              Rencana baru berlaku mulai besok. Histori aktivitas dan
+              rekomendasi sebelumnya tetap tersimpan. Hari yang tersedia belum
+              tentu semuanya menjadi hari latihan.
+            </p>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <button
+                autoFocus
+                type="button"
+                onClick={() => setShowConfirmation(false)}
+                className="flex-1 rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => void generateRecommendation()}
+                disabled={loading}
+                className="flex-1 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-60"
+              >
+                Ya, Buat Rekomendasi
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
       {result ? (
         <RecommendationResult
           result={result}
           onReset={() => {
             setResult(null);
-            setRows([]);
             setError("");
           }}
           onTracking={() => router.push("/tracking")}
@@ -1086,50 +915,21 @@ export default function RecommendationPage() {
           <SectionCard
             number="01"
             title="Riwayat Sesi Lari"
-            description="Opsional. Aktivitas yang sudah tersimpan akan digunakan secara otomatis."
+            description="Aktivitas tersimpan digunakan otomatis."
             icon={Footprints}
           >
-            <div className="space-y-4">
-              <div className="flex items-start gap-3 rounded-xl border border-emerald-100 bg-emerald-50 p-4">
-                <Info size={19} className="mt-0.5 shrink-0 text-emerald-700" />
-                <div>
-                  <p className="text-sm font-semibold text-emerald-900">
-                    Baru mulai berlari?
-                  </p>
-                  <p className="mt-1 text-xs leading-relaxed text-emerald-800">
-                    Kamu bisa langsung membuat rekomendasi tanpa memasukkan
-                    aktivitas terlebih dahulu. Sistem akan memberikan rencana
-                    latihan awal yang ringan sesuai tujuanmu.
-                  </p>
-                </div>
-              </div>
-              {rows.map((row, index) => (
-                <ActivityFormCard
-                  key={row.id}
-                  row={row}
-                  index={index}
-                  onRemove={() =>
-                    setRows((current) =>
-                      current.filter((item) => item.id !== row.id),
-                    )
-                  }
-                  onFieldChange={(key, value) => setField(row.id, key, value)}
-                  onRpeChange={(value) => setRpe(row.id, value)}
-                />
-              ))}
-              <button
-                type="button"
-                onClick={() => setRows((current) => [...current, newRow()])}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-emerald-300 bg-emerald-50/50 px-4 py-3.5 text-sm font-semibold text-emerald-700 hover:bg-emerald-50"
-              >
-                <Plus size={17} />
-                Tambah Sesi Lari
-              </button>
-              <p className="text-center text-xs text-slate-500">
-                Tidak perlu menambahkan sesi jika aktivitasmu sudah tercatat
-                atau kamu belum pernah berlari.
-              </p>
+            <div className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">
+              Sistem menggunakan histori aktivitas yang sudah tercatat. Jika
+              data terbaru belum mencukupi, sistem memberikan rekomendasi awal.
+              Untuk mencatat sesi baru, gunakan Tracking.
             </div>
+            <button
+              type="button"
+              onClick={() => router.push("/tracking")}
+              className="mt-3 rounded-xl border border-emerald-200 px-4 py-2 text-sm font-semibold text-emerald-700"
+            >
+              Buka Tracking
+            </button>
           </SectionCard>
           <SectionCard
             number="02"
@@ -1265,8 +1065,7 @@ export default function RecommendationPage() {
                   Siap Membuat Rekomendasi?
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                  {rows.filter((row) => !isRowEmpty(row)).length} sesi baru •{" "}
-                  {available.length} hari tersedia •{" "}
+                  Histori otomatis • {available.length} hari tersedia •{" "}
                   {goals.find((item) => item.value === goal)?.label}
                 </p>
               </div>

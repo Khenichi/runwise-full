@@ -40,6 +40,7 @@ type ActivityRow = {
   distance_km: number | string;
   pace_min_per_km: number | string;
   average_hr: number | string;
+  calories: number | null;
   rpe: number | string | null;
 };
 
@@ -753,7 +754,7 @@ export default function Dashboard() {
                 supabase
                   .from("running_activity")
                   .select(
-                    "activity_id,start_time,duration_min,distance_km,pace_min_per_km,average_hr,rpe",
+                    "activity_id,start_time,duration_min,distance_km,pace_min_per_km,average_hr,rpe,calories",
                   )
                   .eq("user_id", user.id)
                   .order("start_time", {
@@ -1187,7 +1188,7 @@ export default function Dashboard() {
           <EmptyState message="Belum ada aktivitas. Tambahkan aktivitas melalui halaman Tracking." />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left text-sm">
+            <table className="w-full min-w-[820px] text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-100 text-xs uppercase text-slate-400">
                   <th className="pb-4 pr-4 font-semibold">Tanggal</th>
@@ -1195,6 +1196,7 @@ export default function Dashboard() {
                   <th className="pb-4 pr-4 font-semibold">Durasi</th>
                   <th className="pb-4 pr-4 font-semibold">Pace</th>
                   <th className="pb-4 pr-4 font-semibold">Avg HR</th>
+                  <th className="pb-4 pr-4 font-semibold">Kalori</th>
                   <th className="pb-4 font-semibold">RPE</th>
                 </tr>
               </thead>
@@ -1231,6 +1233,11 @@ export default function Dashboard() {
                         {hr > 0 ? `${hr.toFixed(0)} bpm` : "-"}
                       </td>
 
+                      <td className="py-4 pr-4">
+                        {activity.calories == null
+                          ? "-"
+                          : `${activity.calories} kcal`}
+                      </td>
                       <td className="py-4">
                         <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700">
                           {rpe !== null && rpe >= 1 && rpe <= 10

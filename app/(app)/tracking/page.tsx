@@ -43,6 +43,7 @@ type RunningActivity = {
   pace_min_per_km: number;
   average_hr: number | null;
   peak_hr: number | null;
+  calories: number | null;
   rpe: number | null;
   recommendation_id: string | null;
   planned_date: string | null;
@@ -53,6 +54,7 @@ type ActivityForm = {
   duration: string;
   averageHr: string;
   peakHr: string;
+  calories: string;
   rpe: number;
   plannedDate: string;
 };
@@ -182,6 +184,7 @@ function makeEmptyForm(date = new Date(), plannedDate = ""): ActivityForm {
     duration: "",
     averageHr: "",
     peakHr: "",
+    calories: "",
     rpe: 5,
     plannedDate,
   };
@@ -381,6 +384,24 @@ function ActivityModal({
               />
             </label>
           </div>
+          <label className="block">
+            <span className="text-xs font-semibold text-slate-600">
+              Kalori terbakar (kcal) — opsional
+            </span>
+            <input
+              type="number"
+              min="0"
+              max="2147483647"
+              step="1"
+              placeholder="Contoh: 250"
+              value={form.calories}
+              onChange={(event) => update("calories", event.target.value)}
+              className={inputClass}
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              Isi berdasarkan catatan smartwatch jika tersedia.
+            </p>
+          </label>
           <div className="rounded-xl bg-slate-50 p-4">
             <div className="mb-4 flex items-center justify-between">
               <div>
@@ -518,7 +539,7 @@ export default function TrackingPage() {
           .from("running_activity")
           .select(
             "activity_id,start_time,distance_km,duration_min," +
-              "pace_min_per_km,average_hr,peak_hr,rpe,recommendation_id,planned_date",
+              "pace_min_per_km,average_hr,peak_hr,rpe,recommendation_id,planned_date,calories",
           )
           .eq("user_id", userId)
           .gte("start_time", selectedWeek.toISOString())
@@ -529,7 +550,7 @@ export default function TrackingPage() {
           .from("running_activity")
           .select(
             "activity_id,start_time,distance_km,duration_min," +
-              "pace_min_per_km,average_hr,peak_hr,rpe,recommendation_id,planned_date",
+              "pace_min_per_km,average_hr,peak_hr,rpe,recommendation_id,planned_date,calories",
           )
           .eq("user_id", userId)
           .gte("planned_date", dateKey(selectedWeek))
@@ -689,6 +710,16 @@ export default function TrackingPage() {
       const duration = Number(form.duration);
       const average = Number(form.averageHr);
       const peak = Number(form.peakHr);
+      const calories =
+        form.calories.trim() === "" ? null : Number(form.calories);
+      if (
+        calories !== null &&
+        (!Number.isInteger(calories) || calories < 0 || calories > 2147483647)
+      ) {
+        throw new Error(
+          "Kalori harus berupa bilangan bulat non-negatif yang valid.",
+        );
+      }
       if (
         !form.startTime ||
         Number.isNaN(date.getTime()) ||
@@ -794,6 +825,7 @@ export default function TrackingPage() {
           pace_min_per_km: Number((duration / distance).toFixed(4)),
           average_hr: average,
           peak_hr: peak,
+          calories,
           rpe: form.rpe,
           age_years: age,
           recommendation_id: linkedRecommendationId,
@@ -854,9 +886,17 @@ export default function TrackingPage() {
             Belum Ada Rencana Latihan
           </h2>
           <p className="mt-2 max-w-sm text-sm text-slate-500">
-            Buat rekomendasi terlebih dahulu untuk memulai tracking latihan
-            mingguan.
+            Kamu bisa mencatat aktivitas tanpa rencana latihan. Buat rekomendasi
+            kapan saja.
           </p>
+          <button
+            type="button"
+            disabled={!weekStart || loading}
+            onClick={() => openActivityForm()}
+            className="mt-5 rounded-xl border border-emerald-200 px-5 py-3 text-sm font-semibold text-emerald-700 disabled:opacity-50"
+          >
+            Tambah Aktivitas
+          </button>
           <button
             type="button"
             onClick={() => router.push("/recommendation")}
@@ -866,6 +906,25 @@ export default function TrackingPage() {
             <ArrowRight size={16} />
           </button>
         </div>
+        {notice && (
+          <p
+            role="status"
+            className="rounded-xl bg-emerald-50 p-4 text-emerald-700"
+          >
+            {notice}
+          </p>
+        )}
+        {showForm && (
+          <ActivityModal
+            form={form}
+            setForm={setForm}
+            saving={saving}
+            error={formError}
+            pendingSessions={[]}
+            onClose={closeForm}
+            onSubmit={save}
+          />
+        )}
       </div>
     );
   }
@@ -1293,6 +1352,12 @@ export default function TrackingPage() {
                     </span>
                     <span>HR {activity.average_hr ?? "—"}</span>
                     <span>RPE {activity.rpe ?? "—"}</span>
+                    <span>
+                      Kalori:{" "}
+                      {activity.calories == null
+                        ? "—"
+                        : `${activity.calories} kcal`}
+                    </span>
                   </div>
                   {rescheduled && (
                     <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
